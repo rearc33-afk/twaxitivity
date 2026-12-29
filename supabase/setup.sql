@@ -83,7 +83,7 @@ end $$;
 
 -- Who may listen or talk on each live topic. Supabase asks this when a page connects.
 create or replace function twax.may_hear(topic text) returns boolean language sql stable security definer set search_path = '' as $$
-  select exists (select 1 from twax.users u where u.id = auth.uid() and not u.banned and (topic in ('twax:all', 'twax:online') or (topic = 'twax:staff' and twax.rank(u.role) >= 1)
+  select exists (select 1 from twax.users u where u.id = auth.uid() and not u.banned and (topic in ('twax:all', 'twax:online') or (topic like 'twax:game:%' and exists (select 1 from twax.games g where g.id::text = split_part(topic, ':', 3) and g.published and not g.removed)) or (topic = 'twax:staff' and twax.rank(u.role) >= 1)
     or exists (select 1 from twax.calls c where c.who = u.id and topic = 'twax:call:' || c.channel))) $$;
 create or replace function twax.may_talk(topic text) returns boolean language sql stable security definer set search_path = '' as $$ select twax.may_hear(topic) and topic not in ('twax:all', 'twax:staff') $$;
 grant usage on schema twax to authenticated;

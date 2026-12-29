@@ -1,18 +1,21 @@
 // Plays games and syncs their progress to the Twax account.
 import { api, h, $, icon, toast } from './lib.js';
 import { KIT, MARK } from './kit.js';
+import { GameNet } from './gamenet.js';
 
 // Games other people made run in a sandbox: no network, no access to this site or its login.
 const LOCK = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; worker-src blob:; form-action 'none'">`;
 const js = (v) => JSON.stringify(v ?? null).replace(/</g, '\\u003c').replace(/\u2028|\u2029/g, '');
-export const wrap = (html, name, save) => `<!doctype html>${LOCK}<script>window.Twax={player:${js(name)},_d:${js(save)},load(){return Promise.resolve(this._d)},save(d){this._d=d;parent.postMessage({twax:'save',data:JSON.parse(JSON.stringify(d===undefined?null:d))},'*')}}</script>${html.startsWith(MARK) ? KIT : ''}${html}`;
-export const sandbox = (html, name, save) => h('iframe', { class: 'game', sandbox: 'allow-scripts allow-pointer-lock', allow: 'autoplay; fullscreen; gamepad', srcdoc: wrap(html, name, save), title: 'Game' });
+// Twax.join({ join(id, name), leave(id), message(id, data) }) gives { id, server }, or null when offline (such as in the preview).
+const ONLINE = `join(h){return new Promise(ok=>{this._h=h;this._ok=ok;parent.postMessage({twax:'join'},'*')})},send(d,o){parent.postMessage({twax:'send',data:d,fast:!!(o&&o.fast),to:o&&o.to},'*')}`, LISTEN = `addEventListener('message',e=>{if(e.source!==parent||!e.data||!e.data.twaxNet)return;const m=e.data.twaxNet,h=Twax._h;if(m.ev==='ready'){Twax._ok&&Twax._ok(m.me);return}if(!h)return;if(m.ev==='join')h.join&&h.join(m.id,m.name);if(m.ev==='leave')h.leave&&h.leave(m.id);if(m.ev==='message')h.message&&h.message(m.id,m.data)});`;
+export const wrap = (html, name, save) => `<!doctype html>${LOCK}<script>window.Twax={player:${js(name)},_d:${js(save)},load(){return Promise.resolve(this._d)},save(d){this._d=d;parent.postMessage({twax:'save',data:JSON.parse(JSON.stringify(d===undefined?null:d))},'*')},${ONLINE}};${LISTEN}</script>${html.startsWith(MARK) ? KIT : ''}${html}`;
+export const sandbox = (html, name, save) => { const f = h('iframe', { class: 'game', sandbox: 'allow-scripts allow-pointer-lock', allow: 'autoplay; fullscreen; gamepad', srcdoc: wrap(html, name, save), title: 'Game' }); const on = (e) => { if (!f.isConnected) return removeEventListener('message', on); if (e.source === f.contentWindow && e.data?.twax === 'join' && !f.dataset.net) f.contentWindow.postMessage({ twaxNet: { ev: 'ready', me: null } }, '*'); }; setTimeout(() => addEventListener('message', on)); return f; };
 
 let now = null;
 export const playing = () => now?.game.id || null;
 export async function play(game, me, onchange) {
   if (now) await stop(); const r = await api('play', { game: game.id }), box = $('#player'), note = h('span', { class: 'sync' }, ''); let frame; now = { game, me, note, onchange, timer: 0 };
-  if (r.html) { let t; frame = sandbox(r.html, me.name, r.save?.data); now.listen = (e) => { if (e.source !== frame.contentWindow || e.data?.twax !== 'save') return; now.pending = e.data.data; now.has = true; note.textContent = 'Saving...'; clearTimeout(t); t = setTimeout(flush, 1500); }; addEventListener('message', now.listen); }
+  if (r.html) { let t; frame = sandbox(r.html, me.name, r.save?.data); frame.dataset.net = '1'; const n = now, tell = (m) => frame.contentWindow?.postMessage({ twaxNet: m }, '*'); now.listen = (e) => { if (e.source !== frame.contentWindow) return; const d = e.data; if (d?.twax === 'join' && !n.net && now === n) { n.net = new GameNet(game.id, me, tell); n.net.start().then((x) => tell({ ev: 'ready', me: x })).catch((x) => { toast(x.message + ' Playing offline.'); tell({ ev: 'ready', me: null }); }); } if (d?.twax === 'send') n.net?.send(d.data, d.fast, d.to); if (d?.twax !== 'save') return; now.pending = e.data.data; now.has = true; note.textContent = 'Saving...'; clearTimeout(t); t = setTimeout(flush, 1500); }; addEventListener('message', now.listen); }
   else {
     // Games hosted next to Twaxitivity share its browser storage, so their save can be synced without changing them.
     now.sync = game.keys.length > 0 && new URL(game.url).origin === location.origin; if (now.sync) restore(r.save); frame = h('iframe', { class: 'game', src: game.url, allow: 'autoplay; fullscreen; gamepad; clipboard-write; pointer-lock; keyboard-map', allowfullscreen: true, title: game.title }); if (now.sync) now.timer = setInterval(flush, 8000);
@@ -34,5 +37,5 @@ async function flush() {
   if (busy) await busy; if (!now) return; const n = now; let data; if (n.has) { data = n.pending; n.has = false; } else if (n.sync) { data = snap(n.game); if ((!any(data) && !n.last) || JSON.stringify(data) === n.last) return; } else return;
   busy = (async () => { try { const r = await api('save', { game: n.game.id, data }); n.last = JSON.stringify(data); if (n.sync) localStorage.setItem(tag(n.game), JSON.stringify({ who: n.me.id, at: r.at })); n.note.textContent = 'Progress saved'; } catch (e) { n.note.textContent = "Couldn't sync: " + e.message; } })(); await busy; busy = null;
 }
-export async function stop() { if (!now) return; const n = now; clearInterval(n.timer); await flush(); if (now !== n) return; if (n.listen) removeEventListener('message', n.listen); $('#player').hidden = true; $('#player').replaceChildren(); document.body.classList.remove('playing'); now = null; n.onchange(); }
+export async function stop() { if (!now) return; const n = now; clearInterval(n.timer); await flush(); if (now !== n) return; n.net?.stop(); if (n.listen) removeEventListener('message', n.listen); $('#player').hidden = true; $('#player').replaceChildren(); document.body.classList.remove('playing'); now = null; n.onchange(); }
 addEventListener('visibilitychange', () => { if (document.hidden) flush(); });

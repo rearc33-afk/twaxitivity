@@ -3,7 +3,7 @@ import { api, h, $, act, toast, field, COLORS, confirmBox, plural } from './lib.
 import { build, choose, chosen, support, SIZES } from './ai.js';
 import { sandbox } from './player.js';
 const drafts = new Map();
-const PROMPT = (idea) => `Make a small browser game: ${idea || '(describe your game here)'}\n\nRules: one complete HTML file with inline CSS and JavaScript. No outside files, images, fonts or network. localStorage does not work; to save progress call Twax.save(value), and to load it use await Twax.load() (null the first time). Twax is already defined. Support keyboard and touch, fit any window size, and keep it fine for all ages.`;
+const PROMPT = (idea) => `Make a small browser game: ${idea || '(describe your game here)'}\n\nRules: one complete HTML file with inline CSS and JavaScript. No outside files, images, fonts or network. localStorage does not work; to save progress call Twax.save(value), and to load it use await Twax.load() (null the first time). Twax.player is the player's username. Twax is already defined. For online play with everyone in the game: const me = await Twax.join({ join(id, name) {}, leave(id) {}, message(id, data) {} }) gives { id } or null when offline, so also make it work alone. Twax.send(data) goes to everyone and always arrives; Twax.send(data, { fast: true }) is for things sent often, like positions, up to 12 times a second. Support keyboard and touch, fit any window size, and keep it fine for all ages.`;
 
 // First use: pick a size and agree to the download.
 function setupCard(done) {

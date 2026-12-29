@@ -39,7 +39,7 @@ Nobody can act on someone at their own level or above.
 - **Safety.** Anyone with an account can join calls, except admin-only calls. Cameras and mics start off. On the Staff page you can set a join code, so only people you invite can make accounts, or make new members wait for approval before joining calls.
 - **Saves.** Games on the same github.io address sync by the names they save under. Add those when you add a game by link. Games made on the site sync through `Twax.save()` and `Twax.load()`.
 - **Updating games.** Open a game you made and press **Update game**. Players keep their progress, and you can undo the last update. For a game added by link, change its code where it is hosted; **Update game** changes its page here.
-- **Player-made games** run in a sandbox with no network and no access to the site or anyone's login.
+- **Player-made games** run in a sandbox with no network and no access to the site or anyone's login. For online play they call `Twax.join()` and `Twax.send()`, and the site carries the messages (`docs/gamenet.js`). Up to 20 people share a server; extra players go to the next one. As with calls, players' browsers can see each other's IP address.
 - **Calls** hold 8 people and go straight between browsers, so people in a call can see each other's IP address. Some school and office networks block this. Fixing that needs a paid relay (TURN) server.
 - **Your own GitHub Pages games** share the site's address, so they could read a player's login. Only host games there that you trust.
 - Supabase pauses free projects nobody uses for about a week. Open the project to wake it.
