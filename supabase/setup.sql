@@ -52,6 +52,7 @@ create table if not exists twax.games (
   at timestamptz not null default now(),
   check ((url is null) <> (html is null))
 );
+alter table twax.games add column if not exists updated timestamptz, add column if not exists news text, add column if not exists old_html text; -- old_html is the version before the last update
 create unique index if not exists games_url on twax.games (url);
 insert into twax.games (title, about, url, image, save_keys, published) values
   ('Lightfinger', 'First-person stealth heists. Case the store, mask up, crack the safe and get to the van, alone or with a crew.', 'https://rearc33-afk.github.io/light-finger/', 'img/lightfinger.jpg', '{lightfinger.save.v1}', true),
@@ -102,7 +103,7 @@ declare n text := twax.words(body, 'name', 3, 18, 'Your username'); code text :=
   perform twax.poke('twax:all', 'people'); end $$;
 
 create or replace function twax.game_json(g twax.games) returns jsonb language sql stable set search_path = '' as $$
-  select jsonb_build_object('id', g.id, 'title', g.title, 'about', g.about, 'icon', g.icon, 'color', g.color, 'url', g.url, 'image', g.image, 'keys', g.save_keys, 'author', g.author, 'published', g.published, 'plays', g.plays, 'at', g.at) $$;
+  select jsonb_build_object('id', g.id, 'title', g.title, 'about', g.about, 'icon', g.icon, 'color', g.color, 'url', g.url, 'image', g.image, 'keys', g.save_keys, 'author', g.author, 'published', g.published, 'plays', g.plays, 'at', g.at, 'updated', g.updated, 'news', g.news, 'undo', g.old_html is not null) $$;
 
 create or replace function twax.state(me twax.users) returns jsonb language sql stable set search_path = '' as $$
   select jsonb_build_object('me', jsonb_build_object('id', me.id, 'name', me.name, 'color', me.color, 'role', me.role, 'approved', me.approved, 'muted', me.muted_until),
@@ -201,8 +202,12 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
   when 'game_put' then -- Create or update a game you made.
     if g.id is null then perform twax.need((select count(*) from twax.games where author = me.id and not removed) < 30, 'You can have 30 games. Delete one first.'); else perform twax.need(g.author = me.id and g.html is not null, 'That isn''t your game.'); end if; v := b ->> 'html'; perform twax.need(length(coalesce(v, '')) between 20 and 600000, 'The game is empty or too big.');
     if g.id is null then insert into twax.games (title, about, icon, color, html, author, published) values (twax.words(b, 'title', 1, 40, 'The name'), twax.words(b, 'about', 0, 500, 'The description'), coalesce(nullif(left(b ->> 'icon', 8), ''), '🎮'), coalesce(b ->> 'color', '#2f6bff'), v, me.id, coalesce((b ->> 'publish')::boolean, false)) returning * into g;
-    else update twax.games set title = twax.words(b, 'title', 1, 40, 'The name'), about = twax.words(b, 'about', 0, 500, 'The description'), icon = coalesce(nullif(left(b ->> 'icon', 8), ''), '🎮'), color = coalesce(b ->> 'color', color), html = v, published = coalesce((b ->> 'publish')::boolean, published) where id = g.id returning * into g; end if;
+    else update twax.games set title = twax.words(b, 'title', 1, 40, 'The name'), about = twax.words(b, 'about', 0, 500, 'The description'), icon = coalesce(nullif(left(b ->> 'icon', 8), ''), '🎮'), color = coalesce(b ->> 'color', color), old_html = case when html <> v then html else old_html end, html = v, updated = case when published then now() else updated end, news = case when published then nullif(twax.words(b, 'news', 0, 200, 'What''s new'), '') else news end, published = coalesce((b ->> 'publish')::boolean, published) where id = g.id returning * into g; end if;
     perform twax.poke('twax:all', 'games'); return twax.game_json(g);
+  when 'game_undo' then perform twax.need(g.author = me.id and g.old_html is not null, 'There is nothing to undo.'); update twax.games set html = old_html, old_html = html, updated = now(), news = null where id = g.id returning * into g; perform twax.poke('twax:all', 'games'); return twax.game_json(g);
+  when 'game_edit' then -- The owner updates a game that was added by link.
+    perform twax.need(lvl = 3 and g.url is not null, 'Only the owner can edit games added by link.'); v := twax.words(b, 'url', 9, 300, 'The link'); perform twax.need(v ~ '^https://[^\s"''<>]+$', 'The link has to start with https://'); perform twax.need(not exists (select 1 from twax.games where url = v and id <> g.id), 'Another game already uses that link.'); w := nullif(btrim(b ->> 'image'), ''); perform twax.need(w is null or w ~ '^(https://|img/)[^\s"''<>]+$', 'The picture link has to start with https://');
+    update twax.games set title = twax.words(b, 'title', 1, 40, 'The name'), about = twax.words(b, 'about', 0, 500, 'The description'), icon = coalesce(nullif(left(b ->> 'icon', 8), ''), '🎮'), url = v, image = w, save_keys = coalesce((select array_agg(btrim(k)) from unnest(string_to_array(b ->> 'keys', ',')) k where btrim(k) <> ''), '{}'), updated = now(), news = nullif(twax.words(b, 'news', 0, 200, 'What''s new'), '') where id = g.id; perform twax.poke('twax:all', 'games');
   when 'game_html' then perform twax.need(g.author = me.id, 'That isn''t your game.'); return to_jsonb(g.html);
   when 'game_link' then -- The owner adds a game that lives at its own address.
     perform twax.need(lvl = 3, 'Only the owner can add games by link.'); v := twax.words(b, 'url', 9, 300, 'The link'); perform twax.need(v ~ '^https://[^\s"''<>]+$', 'The link has to start with https://'); perform twax.need(not exists (select 1 from twax.games where url = v and not removed), 'That game is already here.'); delete from twax.games where url = v;
