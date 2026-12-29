@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://*.supabase.co http://localhost:*; base-uri 'none'; form-action 'self'">
+<title>Pixel Market</title>
+<meta name="description" content="A simulated stock market with pretend money.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/vt323-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<noscript>Pixel Market needs JavaScript turned on.</noscript>
+
+<main id="gate" hidden>
+  <canvas class="skyline" aria-hidden="true"></canvas>
+  <p id="gate-note" class="notice">Opening your account...</p>
+</main>
+
+<div id="app" hidden>
+  <header>
+    <div class="brand"><img src="icon.svg" alt="" width="36" height="36"><span>Pixel Market</span></div>
+    <dl class="stats">
+      <div><dt>Cash</dt><dd id="cash"></dd></div>
+      <div><dt>Shares worth</dt><dd id="worth"></dd></div>
+    </dl>
+    <div class="who"><span id="me"></span></div>
+  </header>
+  <nav aria-label="Pages">
+    <a href="#market">Market</a>
+    <a href="#mine">My account</a>
+    <a href="#send">Send money</a>
+    <a href="#chat">Chat <b class="badge" id="chat-badge" hidden></b></a>
+    <a href="#admin" id="admin-link" hidden>Run market <b class="badge" id="admin-badge" hidden></b></a>
+  </nav>
+
+  <main>
+    <section id="market" hidden>
+      <canvas class="skyline" aria-hidden="true"></canvas>
+      <h2>On the market</h2>
+      <div id="companies"></div>
+      <details class="rules">
+        <summary>How it works</summary>
+        <ul>
+          <li><b>Prices</b> go up when people buy and down when people sell.</li>
+          <li><b>Bonds</b> pay 5% of what you invested every 3 hours. <b>Stocks</b> pay 5% every 4 hours. <b>Index funds</b> never pay out.</li>
+          <li>Payouts come from the company's own cash, which is the money people invested. Each payout lowers the share price.</li>
+          <li>If a company runs out of cash it goes <b>broke</b>, and its shares are worth nothing.</li>
+          <li>New money you put in has to sit through one full round before it starts earning.</li>
+        </ul>
+      </details>
+    </section>
+
+    <section id="mine" hidden>
+      <h2>My shares</h2>
+      <p id="owed" class="notice" hidden></p>
+      <div id="holdings"></div>
+      <h2>Money in and out</h2>
+      <div id="ledger"></div>
+    </section>
+
+    <section id="send" hidden>
+      <h2>Send money</h2>
+      <form id="send-form" class="panel narrow">
+        <label>To <input name="to" list="players" autocomplete="off" placeholder="Player name" required></label>
+        <datalist id="players"></datalist>
+        <label>Amount ($) <input name="amount" inputmode="decimal" autocomplete="off" placeholder="25.00" required></label>
+        <label>Reason <textarea name="reason" rows="2" minlength="3" maxlength="300" required></textarea></label>
+        <p class="dim small">The money arrives right away. The owner reads your reason, and if they disapprove, the money goes back.</p>
+        <p class="error" role="alert"></p>
+        <button class="go">Send money</button>
+      </form>
+      <h2>Sent and received</h2>
+      <div id="transfers"></div>
+    </section>
+
+    <section id="chat" hidden>
+      <h2 id="chat-title">Chat with the owner</h2>
+      <div class="chat-layout">
+        <div id="inbox" hidden></div>
+        <div class="chat-main">
+          <div id="messages" class="panel" role="log" aria-label="Messages" tabindex="0"></div>
+          <form id="chat-form">
+            <label class="sr" for="chat-text">Message</label>
+            <textarea id="chat-text" name="text" rows="3" maxlength="1000" required placeholder="Type a message"></textarea>
+            <p class="error" role="alert"></p>
+            <div class="row"><button class="go">Send message</button><button type="button" id="pitch" class="quiet">Pitch a company</button></div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section id="admin" hidden>
+      <h2>Money sent between players</h2>
+      <div id="admin-transfers"></div>
+      <h2>Add a company</h2>
+      <form id="add" class="panel grid">
+        <label>Name <input name="name" minlength="2" maxlength="40" required></label>
+        <label>Ticker <input name="ticker" maxlength="5" pattern="[A-Za-z]{1,5}" title="1 to 5 letters" placeholder="ABCD" autocomplete="off" required></label>
+        <label>Type <select name="kind"><option value="stock">Stock (5% / 4 hours)</option><option value="bond">Bond (5% / 3 hours)</option><option value="index">Index (no payouts)</option></select></label>
+        <label>Starting price ($) <input name="startPrice" inputmode="decimal" value="10.00" autocomplete="off" required></label>
+        <label><span>Founder <span class="dim">(optional)</span></span> <input name="founder" maxlength="40"></label>
+        <label class="wide"><span>Description <span class="dim">(optional)</span></span> <textarea name="about" rows="2" maxlength="300"></textarea></label>
+        <p class="error wide" role="alert"></p>
+        <button class="go">Add to market</button>
+      </form>
+      <h2>Companies</h2>
+      <div id="admin-companies"></div>
+      <h2>Players</h2>
+      <p id="audit"></p>
+      <div id="admin-users"></div>
+    </section>
+  </main>
+  <footer>Pretend money only. Nothing here is real, and none of it is investing advice.</footer>
+</div>
+
+<dialog id="trade" aria-labelledby="t-title">
+  <div class="dialog-head"><h2 id="t-title"></h2><button class="quiet" data-close>Close</button></div>
+  <p id="t-about"></p>
+  <div id="t-chart"></div>
+  <dl id="t-facts" class="facts"></dl>
+  <div id="t-forms" class="two">
+    <form id="buy">
+      <label>Spend ($) <input name="amount" inputmode="decimal" autocomplete="off" placeholder="100.00" required></label>
+      <p class="preview" aria-live="polite"></p>
+      <p class="error" role="alert"></p>
+      <button class="go">Buy</button>
+    </form>
+    <form id="sell">
+      <label>Shares to sell <input name="units" inputmode="decimal" autocomplete="off" required></label>
+      <div class="row"><button type="button" class="quiet" data-part="0.25">25%</button><button type="button" class="quiet" data-part="0.5">50%</button><button type="button" class="quiet" data-part="1">All</button></div>
+      <p class="preview" aria-live="polite"></p>
+      <p class="error" role="alert"></p>
+      <button class="go sell">Sell</button>
+    </form>
+  </div>
+</dialog>
+
+<dialog id="edit" aria-labelledby="e-title">
+  <form>
+    <h2 id="e-title">Edit company</h2>
+    <label>Name <input name="name" minlength="2" maxlength="40" required></label>
+    <label>Founder <input name="founder" maxlength="40"></label>
+    <label>Description <textarea name="about" rows="3" maxlength="300"></textarea></label>
+    <p class="error" role="alert"></p>
+    <div class="row"><button class="go">Save changes</button><button type="button" class="quiet" data-close>Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="ask" aria-labelledby="ask-text">
+  <form method="dialog">
+    <p id="ask-text"></p>
+    <div class="row"><button class="go" value="yes"></button><button class="quiet" value="no">Cancel</button></div>
+  </form>
+</dialog>
+
+<div id="toast" role="status" popover="manual"></div>
+</body>
+</html>

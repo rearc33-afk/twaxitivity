@@ -1,7 +1,594 @@
 -- Twaxitivity database. Paste all of this into Supabase > SQL Editor and press Run.
 -- Safe to run again after an update: accounts, chat and games are kept.
--- Nothing here is open to the internet except one function, public.twax(action, body),
--- and only for signed-in people. Every rule is checked in this file, never in the browser.
+-- Two functions are open to the internet: public.twax(), for signed-in people, and
+-- public.pixel_market(), for people Twaxitivity gave a market pass. Every rule is checked in this file, never in the browser.
+
+
+-- ====================================================================
+-- Pixel Market: prices, companies and everyone's money. It has no accounts
+-- of its own; the Twaxitivity part below links each person to a wallet.
+-- Money is whole cents. Shares are whole ten-thousandths. Times are milliseconds.
+-- ====================================================================
+
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
+create schema if not exists market;
+revoke all on schema market from public;
+
+-- ---------- tables ----------
+
+create table if not exists market.settings (key text primary key, value text not null);
+create table if not exists market.version (n bigint not null);
+insert into market.version select 1 where not exists (select 1 from market.version);
+
+create table if not exists market.users (
+  id bigint generated always as identity primary key,
+  email text not null unique check (email = lower(email)),
+  username text not null,
+  pass text not null,
+  cash bigint not null default 0 check (cash >= 0),
+  is_admin boolean not null default false,
+  frozen boolean not null default false,
+  seen_message bigint not null default 0,
+  admin_seen_message bigint not null default 0,
+  created_at bigint not null
+);
+create unique index if not exists users_name on market.users (lower(username));
+create unique index if not exists one_owner on market.users (is_admin) where is_admin;
+
+create table if not exists market.sessions (
+  token_hash text primary key,
+  user_id bigint not null references market.users(id),
+  expires bigint not null
+);
+create index if not exists sessions_user on market.sessions (user_id);
+
+create table if not exists market.companies (
+  id bigint generated always as identity primary key,
+  ticker text not null,
+  name text not null,
+  kind text not null check (kind in ('stock', 'bond', 'index')),
+  about text not null,
+  founder text not null,
+  start_price bigint not null,
+  supply bigint not null default 0 check (supply >= 0),
+  pot bigint not null default 0 check (pot >= 0),
+  status text not null default 'open' check (status in ('open', 'broke', 'closed')),
+  next_payout bigint,
+  created_at bigint not null
+);
+create unique index if not exists live_ticker on market.companies (ticker) where status <> 'closed';
+
+create table if not exists market.holdings (
+  user_id bigint not null references market.users(id),
+  company_id bigint not null references market.companies(id),
+  units bigint not null check (units >= 0),
+  invested bigint not null check (invested >= 0),
+  fresh bigint not null default 0 check (fresh >= 0), -- invested since the last payout
+  primary key (user_id, company_id)
+);
+create index if not exists holdings_company on market.holdings (company_id);
+
+create table if not exists market.prices (
+  id bigint generated always as identity primary key,
+  company_id bigint not null references market.companies(id),
+  at bigint not null,
+  price double precision not null
+);
+create index if not exists prices_company on market.prices (company_id, id);
+
+create table if not exists market.transfers (
+  id bigint generated always as identity primary key,
+  from_id bigint not null references market.users(id),
+  to_id bigint not null references market.users(id),
+  amount bigint not null check (amount > 0),
+  reason text not null,
+  status text not null default 'pending' check (status in ('pending', 'approved', 'disapproved')),
+  owed bigint not null default 0 check (owed >= 0), -- still to be returned after a disapproval
+  created_at bigint not null
+);
+create index if not exists transfers_from on market.transfers (from_id, id);
+create index if not exists transfers_to on market.transfers (to_id, id);
+
+create table if not exists market.messages (
+  id bigint generated always as identity primary key,
+  thread bigint not null references market.users(id),
+  from_admin boolean not null,
+  body text not null,
+  at bigint not null
+);
+create index if not exists messages_thread on market.messages (thread, id);
+
+create table if not exists market.ledger (
+  id bigint generated always as identity primary key,
+  user_id bigint not null references market.users(id),
+  at bigint not null,
+  amount bigint not null,
+  note text not null
+);
+create index if not exists ledger_user on market.ledger (user_id, id);
+
+create table if not exists market.hits (key text primary key, n int not null, until bigint not null);
+
+-- Money handed out as rewards, so the books can still be checked.
+create table if not exists market.grants (id bigint generated always as identity primary key, user_id bigint not null references market.users(id), amount bigint not null check (amount > 0), at bigint not null);
+
+
+-- ---------- small helpers ----------
+
+create or replace function market.now_ms() returns bigint language sql volatile set search_path = '' as
+$$ select floor(extract(epoch from clock_timestamp()) * 1000)::bigint $$;
+
+/* Stops with a message the player will see. `status` works like a web status code. */
+create or replace function market.need(ok boolean, message text, status text default '400')
+returns void language plpgsql set search_path = '' as $$
+begin
+  if ok is not true then raise exception '%', message using errcode = 'PM' || status; end if;
+end $$;
+
+create or replace function market.clean(value text, label text, low int, high int)
+returns text language plpgsql set search_path = '' as $$
+declare s text := btrim(coalesce(value, ''), E' \t\r\n');
+begin
+  perform market.need(length(s) >= low, case when low = 1 then label || ' can''t be empty.'
+    else label || ' needs at least ' || low || ' characters.' end);
+  perform market.need(length(s) <= high, label || ' can be at most ' || high || ' characters.');
+  return s;
+end $$;
+
+/* Reads a whole number, or null if it is anything else. */
+create or replace function market.whole(body jsonb, field text)
+returns bigint language sql immutable set search_path = '' as $$
+  select case when jsonb_typeof(body -> field) = 'number' and (body ->> field) ~ '^-?[0-9]{1,15}$'
+    then (body ->> field)::bigint end
+$$;
+
+create or replace function market.cents(body jsonb, field text, label text)
+returns bigint language plpgsql set search_path = '' as $$
+declare n bigint := market.whole(body, field);
+begin
+  perform market.need(n >= 100, label || ' must be at least $1.');
+  return n;
+end $$;
+
+create or replace function market.sha(value text) returns text language sql immutable set search_path = '' as
+$$ select encode(sha256(convert_to(value, 'UTF8')), 'hex') $$;
+
+/* bcrypt ignores everything past 72 bytes, so long passwords are shortened by a hash first. */
+create or replace function market.start_session(who bigint) returns jsonb language plpgsql set search_path = '' as $$
+declare token text := encode(extensions.gen_random_bytes(32), 'hex');
+begin
+  delete from market.sessions where expires < market.now_ms();
+  insert into market.sessions values (market.sha(token), who, market.now_ms() + 30 * 86400000::bigint);
+  return jsonb_build_object('token', token);
+end $$;
+
+/* Counts one try, and says whether it is still within the limit. */
+create or replace function market.within_limit(what text, most int, window_ms bigint)
+returns boolean language plpgsql set search_path = '' as $$
+declare t bigint := market.now_ms(); count int;
+begin
+  delete from market.hits h where h.until < t;
+  insert into market.hits as h values (what, 1, t + window_ms)
+    on conflict (key) do update set n = h.n + 1 returning h.n into count;
+  return count <= most;
+end $$;
+
+/* One change to the market at a time, so two trades can't trip over each other. */
+create or replace function market.lock() returns void language sql set search_path = '' as
+$$ select pg_advisory_xact_lock(7245501) $$;
+create or replace function market.changed() returns void language sql set search_path = '' as
+$$ update market.version set n = n + 1 where n is not null $$;
+
+-- ---------- price maths (docs/curve.js must match) ----------
+
+create or replace function market.every_ms(kind text) returns bigint language sql immutable set search_path = '' as
+$$ select case kind when 'stock' then 4 * 3600000 when 'bond' then 3 * 3600000 end::bigint $$;
+
+create or replace function market.slope(c market.companies) returns double precision language sql immutable set search_path = '' as $$
+  select 1.5::double precision * c.start_price * c.start_price
+    / case c.kind when 'stock' then 500000 when 'bond' then 2000000 else 1500000 end
+$$;
+
+create or replace function market.curve(c market.companies, s double precision) returns double precision
+language sql immutable set search_path = '' as
+$$ select c.start_price * s + (market.slope(c) * s * s) / 2 $$;
+
+create or replace function market.fullness(c market.companies) returns double precision language sql immutable set search_path = '' as $$
+  select case when c.supply = 0 then 1 else c.pot / market.curve(c, c.supply / 10000::double precision) end
+$$;
+
+create or replace function market.spot(c market.companies) returns double precision language sql immutable set search_path = '' as $$
+  select case when c.status <> 'open' then 0
+    else market.fullness(c) * (c.start_price + market.slope(c) * (c.supply / 10000::double precision)) end
+$$;
+
+create or replace function market.units_for(c market.companies, amount bigint) returns bigint language plpgsql immutable set search_path = '' as $$
+declare
+  f double precision := market.fullness(c);
+  s double precision := c.supply / 10000::double precision;
+  m double precision := market.slope(c);
+  target double precision;
+  p double precision := c.start_price;
+begin
+  if not f > 0 then return 0; end if;
+  target := market.curve(c, s) + amount / f;
+  return greatest(0, floor(((-p + sqrt(p * p + 2 * m * target)) / m - s) * 10000));
+end $$;
+
+create or replace function market.cash_for(c market.companies, units bigint) returns bigint language plpgsql immutable set search_path = '' as $$
+declare whole double precision; rest double precision;
+begin
+  if c.status <> 'open' or units <= 0 or c.supply <= 0 then return 0; end if;
+  if units >= c.supply then return c.pot; end if;
+  whole := market.curve(c, c.supply / 10000::double precision);
+  rest := market.curve(c, (c.supply - units) / 10000::double precision);
+  return floor((c.pot * (whole - rest)) / whole);
+end $$;
+
+-- ---------- moving money ----------
+
+create or replace function market.username_of(who bigint) returns text language sql stable set search_path = '' as
+$$ select username from market.users where id = who $$;
+
+create or replace function market.move(who bigint, amount bigint, note text) returns void language plpgsql set search_path = '' as $$
+begin
+  if amount = 0 then return; end if;
+  update market.users set cash = cash + amount where id = who;
+  insert into market.ledger (user_id, at, amount, note) values (who, market.now_ms(), amount, note);
+  if amount > 0 then perform market.settle_debts(who); end if;
+end $$;
+
+/* A disapproved transfer whose money was already spent is repaid from whatever comes in next. */
+create or replace function market.settle_debts(who bigint) returns void language plpgsql set search_path = '' as $$
+declare debt bigint; t market.transfers; pay bigint;
+begin
+  for debt in select id from market.transfers where to_id = who and owed > 0 order by id loop
+    -- Read again each time: paying one person can come back round to this account.
+    select * into t from market.transfers where id = debt;
+    select least(cash, t.owed) into pay from market.users where id = who;
+    continue when pay <= 0;
+    update market.transfers set owed = owed - pay where id = debt;
+    perform market.move(who, -pay, 'Returned to ' || market.username_of(t.from_id) || ' (transfer disapproved)');
+    perform market.move(t.from_id, pay, 'Back from ' || market.username_of(who) || ' (transfer disapproved)');
+  end loop;
+end $$;
+
+create or replace function market.record_price(company bigint) returns void language sql set search_path = '' as $$
+  insert into market.prices (company_id, at, price)
+    select c.id, market.now_ms(), market.spot(c) from market.companies c where c.id = company
+$$;
+
+create or replace function market.live_company(company bigint) returns market.companies language plpgsql stable set search_path = '' as $$
+declare c market.companies;
+begin
+  select * into c from market.companies where id = company and status <> 'closed';
+  perform market.need(c.id is not null, 'That company is not on the market.', '404');
+  return c;
+end $$;
+
+-- ---------- payouts ----------
+
+create or replace function market.pay_once(c market.companies) returns void language plpgsql set search_path = '' as $$
+declare total bigint; broke boolean; paid bigint; spare bigint := 0; h record;
+begin
+  select coalesce(sum((invested - fresh) * 5 / 100), 0) into total from market.holdings where company_id = c.id;
+  broke := total > 0 and total >= c.pot;
+  paid := least(total, c.pot);
+  if broke then
+    -- The last of the cash is shared out fairly, then the company is finished.
+    select c.pot - sum(div(c.pot::numeric * ((invested - fresh) * 5 / 100), total)) into spare
+      from market.holdings where company_id = c.id;
+  end if;
+  update market.companies set pot = pot - paid,
+    status = case when broke then 'broke' else 'open' end,
+    next_payout = case when broke then null else c.next_payout + market.every_ms(c.kind) end
+    where id = c.id;
+  for h in select user_id, (invested - fresh) * 5 / 100 as due from market.holdings
+      where company_id = c.id and (invested - fresh) * 5 / 100 > 0 order by invested desc, user_id loop
+    if broke then
+      perform market.move(h.user_id, div(c.pot::numeric * h.due, total)::bigint + case when spare > 0 then 1 else 0 end, c.ticker || ' payout');
+      spare := spare - 1;
+    else
+      perform market.move(h.user_id, h.due, c.ticker || ' payout');
+    end if;
+  end loop;
+  update market.holdings set fresh = 0 where company_id = c.id;
+  if paid > 0 then perform market.record_price(c.id); end if;
+end $$;
+
+/* Pays anything due, including rounds from while nobody was visiting. Every request runs this first. */
+create or replace function market.tick() returns void language plpgsql set search_path = '' as $$
+declare c market.companies;
+begin
+  if not exists (select 1 from market.companies where status = 'open' and next_payout <= market.now_ms()) then return; end if;
+  perform market.lock();
+  loop
+    select * into c from market.companies where status = 'open' and next_payout <= market.now_ms() order by next_payout, id limit 1;
+    exit when not found;
+    perform market.pay_once(c);
+  end loop;
+  perform market.changed();
+end $$;
+
+-- ---------- trading ----------
+
+create or replace function market.buy(who bigint, body jsonb) returns jsonb language plpgsql set search_path = '' as $$
+declare amount bigint := market.cents(body, 'amount', 'Amount'); c market.companies; got bigint; first boolean;
+begin
+  c := market.live_company(market.whole(body, 'company'));
+  perform market.need(c.status = 'open', c.ticker || ' is broke, so nobody can buy it.');
+  perform market.need((select cash from market.users where id = who) >= amount, 'You don''t have enough cash.');
+  got := market.units_for(c, amount);
+  perform market.need(got >= 100, 'That is too little to buy 0.01 of a share.');
+  perform market.need(c.supply + got < 100000000000000, 'This company has too many shares out already.');
+  first := c.supply = 0;
+  update market.companies set supply = supply + got, pot = pot + amount,
+    next_payout = case when first then market.now_ms() + market.every_ms(kind) else next_payout end
+    where id = c.id;
+  insert into market.holdings as h values (who, c.id, got, amount, case when first then 0 else amount end)
+    on conflict (user_id, company_id) do update
+    set units = h.units + excluded.units, invested = h.invested + excluded.invested, fresh = h.fresh + excluded.fresh;
+  perform market.move(who, -amount, 'Bought ' || c.ticker);
+  perform market.record_price(c.id);
+  return jsonb_build_object('units', got);
+end $$;
+
+create or replace function market.sell(who bigint, body jsonb) returns jsonb language plpgsql set search_path = '' as $$
+declare n bigint := market.whole(body, 'units'); c market.companies; h market.holdings; got bigint; keep bigint;
+begin
+  perform market.need(n > 0, 'Enter how many shares to sell.');
+  c := market.live_company(market.whole(body, 'company'));
+  perform market.need(c.status = 'open', c.ticker || ' is broke, so its shares can''t be sold.');
+  select * into h from market.holdings where user_id = who and company_id = c.id;
+  perform market.need(h.units >= n, 'You don''t have that many shares.');
+  if h.units - n < 100 then n := h.units; end if; -- never leave less than 0.01 of a share behind
+  got := market.cash_for(c, n);
+  perform market.need(got > 0, 'Those shares are worth less than a cent.');
+  update market.companies set supply = supply - n, pot = pot - got,
+    next_payout = case when c.supply = n then null else next_payout end where id = c.id;
+  if n = h.units then
+    delete from market.holdings where user_id = who and company_id = c.id;
+  else
+    keep := div(h.invested::numeric * (h.units - n), h.units);
+    update market.holdings set units = units - n, invested = keep, fresh = greatest(0, h.fresh - (h.invested - keep))
+      where user_id = who and company_id = c.id;
+  end if;
+  perform market.move(who, got, 'Sold ' || c.ticker);
+  perform market.record_price(c.id);
+  return jsonb_build_object('units', n, 'cash', got);
+end $$;
+
+-- ---------- sending money ----------
+
+create or replace function market.send(who bigint, body jsonb) returns void language plpgsql set search_path = '' as $$
+declare amount bigint := market.cents(body, 'amount', 'Amount');
+  why text := market.clean(body ->> 'reason', 'The reason', 3, 300); target market.users; me market.users;
+begin
+  select * into target from market.users where lower(username) = lower(btrim(body ->> 'to'));
+  perform market.need(target.id is not null and not target.frozen, 'No player has that name.', '404');
+  perform market.need(target.id <> who, 'You can''t send money to yourself.');
+  select * into me from market.users where id = who;
+  perform market.need(me.cash >= amount, 'You don''t have enough cash.');
+  insert into market.transfers (from_id, to_id, amount, reason, created_at) values (who, target.id, amount, why, market.now_ms());
+  perform market.move(who, -amount, 'Sent to ' || target.username);
+  perform market.move(target.id, amount, 'From ' || me.username);
+end $$;
+
+create or replace function market.decide(body jsonb) returns jsonb language plpgsql set search_path = '' as $$
+declare t market.transfers;
+begin
+  select * into t from market.transfers where id = market.whole(body, 'id');
+  perform market.need(t.id is not null, 'That transfer does not exist.', '404');
+  perform market.need(t.status = 'pending', 'You already decided on that transfer.');
+  if body -> 'approve' = 'true' then
+    update market.transfers set status = 'approved' where id = t.id;
+  elsif body -> 'approve' = 'false' then
+    update market.transfers set status = 'disapproved', owed = amount where id = t.id;
+    perform market.settle_debts(t.to_id);
+  else
+    perform market.need(false, 'Approve or disapprove?');
+  end if;
+  return (select jsonb_build_object('owed', owed) from market.transfers where id = t.id);
+end $$;
+
+-- ---------- running the market (owner only; checked in market.handle) ----------
+
+create or replace function market.add_company(body jsonb) returns jsonb language plpgsql set search_path = '' as $$
+declare new_id bigint; price bigint := market.cents(body, 'startPrice', 'The starting price');
+  sign text := upper(btrim(coalesce(body ->> 'ticker', '')));
+begin
+  perform market.need(sign ~ '^[A-Z]{1,5}$', 'The ticker must be 1 to 5 letters.');
+  perform market.need(body ->> 'kind' in ('stock', 'bond', 'index'), 'Pick stock, bond or index fund.');
+  perform market.need(price <= 100000, 'The starting price can be at most $1,000.');
+  perform market.need(not exists (select 1 from market.companies where ticker = sign and status <> 'closed'), 'That ticker is already used.');
+  insert into market.companies (ticker, name, kind, about, founder, start_price, created_at) values (sign,
+    market.clean(body ->> 'name', 'The name', 2, 40), body ->> 'kind',
+    market.clean(body ->> 'about', 'The description', 0, 300),
+    market.clean(body ->> 'founder', 'The founder', 0, 40), price, market.now_ms()) returning id into new_id;
+  perform market.record_price(new_id);
+  return jsonb_build_object('id', new_id);
+end $$;
+
+create or replace function market.edit_company(body jsonb) returns void language plpgsql set search_path = '' as $$
+declare c market.companies := market.live_company(market.whole(body, 'id'));
+begin
+  update market.companies set name = market.clean(body ->> 'name', 'The name', 2, 40),
+    about = market.clean(body ->> 'about', 'The description', 0, 300),
+    founder = market.clean(body ->> 'founder', 'The founder', 0, 40) where id = c.id;
+end $$;
+
+/* Takes a company off the market and shares its cash out by shares owned. */
+create or replace function market.close_company(body jsonb) returns void language plpgsql set search_path = '' as $$
+declare c market.companies := market.live_company(market.whole(body, 'id')); h record; spare bigint;
+begin
+  select c.pot - coalesce(sum(div(c.pot::numeric * units, c.supply)), 0) into spare from market.holdings where company_id = c.id;
+  update market.companies set pot = 0, supply = 0, status = 'closed', next_payout = null where id = c.id;
+  for h in delete from market.holdings where company_id = c.id returning user_id, units loop
+    perform market.move(h.user_id, div(c.pot::numeric * h.units, c.supply)::bigint + case when spare > 0 then 1 else 0 end, c.ticker || ' closed');
+    spare := spare - 1;
+  end loop;
+end $$;
+
+create or replace function market.set_frozen(body jsonb) returns void language plpgsql set search_path = '' as $$
+declare u market.users; stop boolean := coalesce(body -> 'frozen' = 'true', false);
+begin
+  select * into u from market.users where id = market.whole(body, 'user');
+  perform market.need(u.id is not null, 'No such player.', '404');
+  perform market.need(not u.is_admin, 'You can''t freeze your own account.');
+  update market.users set frozen = stop where id = u.id;
+  if stop then delete from market.sessions where user_id = u.id; end if;
+end $$;
+
+-- ---------- chat ----------
+
+create or replace function market.post(chat bigint, by_owner boolean, words text) returns void language plpgsql set search_path = '' as $$
+begin
+  perform market.need(exists (select 1 from market.users where id = chat), 'No such player.', '404');
+  insert into market.messages (thread, from_admin, body, at) values (chat, by_owner, market.clean(words, 'Your message', 1, 1000), market.now_ms());
+end $$;
+
+create or replace function market.read_thread(chat bigint, by_owner boolean) returns jsonb language plpgsql set search_path = '' as $$
+declare newest bigint;
+begin
+  select max(id) into newest from market.messages where thread = chat;
+  if by_owner then
+    update market.users set admin_seen_message = newest where id = chat and admin_seen_message < newest;
+  else
+    update market.users set seen_message = newest where id = chat and seen_message < newest;
+  end if;
+  return (select coalesce(jsonb_agg(to_jsonb(m) order by m.id), '[]') from
+    (select id, from_admin, body, at from market.messages where thread = chat order by id desc limit 200) m);
+end $$;
+
+-- ---------- what each person may see ----------
+
+create or replace function market.audit() returns jsonb language sql stable set search_path = '' as $$
+  select jsonb_build_object('cash', cash, 'pots', pots, 'joined', joined, 'ok', cash + pots = joined) from (select
+    (select coalesce(sum(cash), 0) from market.users) as cash,
+    (select coalesce(sum(pot), 0) from market.companies) as pots,
+    (select count(*) * 100000 from market.users) + (select coalesce(sum(amount), 0) from market.grants) as joined) a
+$$;
+
+create or replace function market.admin_state() returns jsonb language sql stable set search_path = '' as $$
+  select jsonb_build_object(
+    'audit', market.audit(),
+    'users', (select jsonb_agg(to_jsonb(x) order by x.id) from (
+      select u.id, u.username, u.cash, u.is_admin, u.frozen, u.created_at,
+        (select count(*) from market.messages m where m.thread = u.id and not m.from_admin and m.id > u.admin_seen_message) as unread,
+        (select coalesce(max(m.id), 0) from market.messages m where m.thread = u.id) as last_message
+      from market.users u) x),
+    'transfers', (select coalesce(jsonb_agg(to_jsonb(x) order by (x.status = 'pending') desc, x.id desc), '[]') from (
+      select t.id, t.amount, t.reason, t.status, t.owed, t.created_at,
+        market.username_of(t.from_id) as from_name, market.username_of(t.to_id) as to_name
+      from market.transfers t order by (t.status = 'pending') desc, t.id desc limit 200) x))
+$$;
+
+create or replace function market.state_for(me market.users, seen bigint) returns jsonb language plpgsql set search_path = '' as $$
+declare v bigint; out jsonb;
+begin
+  -- Read the version first: if something changes meanwhile, the next look picks it up.
+  select n into v from market.version;
+  if seen = v then return jsonb_build_object('now', market.now_ms(), 'same', true); end if;
+  select jsonb_build_object(
+    'now', market.now_ms(),
+    'version', v,
+    'me', jsonb_build_object('id', me.id, 'username', me.username, 'isAdmin', me.is_admin,
+      'cash', (select cash from market.users where id = me.id)),
+    'companies', (select coalesce(jsonb_agg(to_jsonb(c) || jsonb_build_object(
+        'price', market.spot(c),
+        'history', (select coalesce(jsonb_agg(jsonb_build_array(p.at, round(p.price::numeric, 2)) order by p.id), '[]')
+          from (select * from market.prices where company_id = c.id order by id desc limit 80) p)
+      ) order by c.id), '[]') from market.companies c where c.status <> 'closed'),
+    'holdings', (select coalesce(jsonb_agg(jsonb_build_object('company_id', h.company_id, 'units', h.units,
+        'invested', h.invested, 'fresh', h.fresh, 'worth', market.cash_for(c, h.units)) order by h.company_id), '[]')
+      from market.holdings h join market.companies c on c.id = h.company_id where h.user_id = me.id),
+    'owed', (select coalesce(sum(owed), 0) from market.transfers where to_id = me.id),
+    'transfers', (select coalesce(jsonb_agg(to_jsonb(x) order by x.id desc), '[]') from (
+      select t.id, t.amount, t.reason, t.status, t.owed, t.created_at, t.from_id = me.id as sent,
+        market.username_of(t.from_id) as from_name, market.username_of(t.to_id) as to_name
+      from market.transfers t where t.from_id = me.id or t.to_id = me.id order by t.id desc limit 50) x),
+    'ledger', (select coalesce(jsonb_agg(to_jsonb(x) order by x.id desc), '[]') from (
+      select id, at, amount, note from market.ledger where user_id = me.id order by id desc limit 50) x),
+    'players', (select coalesce(jsonb_agg(username order by lower(username)), '[]') from market.users where not frozen and id <> me.id),
+    'unread', (select count(*) from market.messages where thread = me.id and from_admin and id > me.seen_message)
+  ) into out;
+  if me.is_admin then out := out || jsonb_build_object('admin', market.admin_state()); end if;
+  return out;
+end $$;
+
+-- ---------- the way in ----------
+
+create or replace function market.handle(action text, body jsonb, token text) returns jsonb language plpgsql set search_path = '' as $$
+declare me market.users; out jsonb := '{}';
+begin
+  select u.* into me from market.sessions s join market.users u on u.id = s.user_id
+    where s.token_hash = market.sha(coalesce(token, '')) and s.expires > market.now_ms() and not u.frozen;
+  perform market.need(me.id is not null, 'Open Pixel Market from Twaxitivity.', '401');
+  perform market.need(action not like 'admin/%' or me.is_admin, 'Only the owner can do that.', '403');
+  perform market.tick();
+
+  -- These change nothing that other people can see.
+  case action
+    when 'state' then return market.state_for(me, market.whole(body, 'seen'));
+    when 'chat' then return market.read_thread(me.id, false);
+    when 'admin/thread' then return market.read_thread(market.whole(body, 'user'), true);
+    else null;
+  end case;
+
+  perform market.lock();
+  case action
+    when 'buy' then out := market.buy(me.id, body);
+    when 'sell' then out := market.sell(me.id, body);
+    when 'send' then perform market.send(me.id, body);
+    when 'chat/send' then perform market.post(me.id, false, body ->> 'text');
+    when 'admin/reply' then perform market.post(market.whole(body, 'user'), true, body ->> 'text');
+    when 'admin/decide' then out := market.decide(body);
+    when 'admin/add' then out := market.add_company(body);
+    when 'admin/edit' then perform market.edit_company(body);
+    when 'admin/close' then perform market.close_company(body);
+    when 'admin/freeze' then perform market.set_frozen(body);
+    else perform market.need(false, 'Not found.', '404');
+  end case;
+  perform market.changed();
+  return out;
+end $$;
+
+create or replace function public.pixel_market(action text, body jsonb default '{}', token text default null)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  ok boolean := true;
+begin
+  if jsonb_typeof(body) is distinct from 'object' or length(body::text) > 20000 then
+    return jsonb_build_object('error', 'Bad request.', 'status', 400);
+  end if;
+  -- Counted out here so a failed try still counts.
+  if action = 'chat/send' then
+    ok := market.within_limit(action || ':' || market.sha(coalesce(token, '')), 20, 60000);
+  end if;
+  if not ok then
+    return jsonb_build_object('error', 'Too many tries. Wait a few minutes and try again.', 'status', 429);
+  end if;
+  begin
+    return market.handle(action, body, token);
+  exception when others then
+    if sqlstate like 'PM%' then return jsonb_build_object('error', sqlerrm, 'status', substr(sqlstate, 3)::int); end if;
+    raise warning 'pixel_market % failed: % %', action, sqlstate, sqlerrm;
+    return jsonb_build_object('error', 'Something broke on the server. Try again.', 'status', 500);
+  end;
+end $$;
+
+revoke all on all tables in schema market from public, anon, authenticated;
+revoke all on all functions in schema market from public, anon, authenticated;
+revoke all on function public.pixel_market(text, jsonb, text) from public;
+grant usage on schema public to anon;
+grant execute on function public.pixel_market(text, jsonb, text) to anon;
+notify pgrst, 'reload schema';
+
+
+-- ====================================================================
+-- Twaxitivity
+-- ====================================================================
 
 create schema if not exists twax;
 revoke all on schema twax from public, anon;
@@ -20,6 +607,10 @@ create table if not exists twax.users (
   ban_reason text,
   created_at timestamptz not null default now()
 );
+alter table twax.users add column if not exists bio text not null default '' check (length(bio) <= 300);
+alter table market.users add column if not exists twax uuid unique references twax.users on delete set null;
+create table if not exists twax.daily (who uuid primary key references twax.users on delete cascade, last timestamptz not null, streak int not null, claims int not null default 1);
+create table if not exists twax.attended (who uuid references twax.users on delete cascade, event bigint, at timestamptz not null default now(), primary key (who, event));
 create unique index if not exists users_name on twax.users (lower(name));
 create unique index if not exists one_owner on twax.users (role) where role = 'owner';
 
@@ -54,9 +645,9 @@ create table if not exists twax.games (
 );
 alter table twax.games add column if not exists updated timestamptz, add column if not exists news text, add column if not exists old_html text; -- old_html is the version before the last update
 create unique index if not exists games_url on twax.games (url);
+update twax.games set removed = true, published = false where url = 'https://rearc33-afk.github.io/pixel-market/' and author is null; -- Pixel Market has its own tab now.
 insert into twax.games (title, about, url, image, save_keys, published) values
-  ('Lightfinger', 'First-person stealth heists. Case the store, mask up, crack the safe and get to the van, alone or with a crew.', 'https://rearc33-afk.github.io/light-finger/', 'img/lightfinger.jpg', '{lightfinger.save.v1}', true),
-  ('Pixel Market', 'A pretend stock market where every player moves the price. Buy in early, collect payouts, sell before everyone else.', 'https://rearc33-afk.github.io/pixel-market/', 'img/pixel-market.jpg', '{pixel-market-token}', true)
+  ('Lightfinger', 'First-person stealth heists. Case the store, mask up, crack the safe and get to the van, alone or with a crew.', 'https://rearc33-afk.github.io/light-finger/', 'img/lightfinger.jpg', '{lightfinger.save.v1}', true)
   on conflict do nothing;
 
 create table if not exists twax.saves (who uuid references twax.users on delete cascade, game uuid references twax.games on delete cascade, data jsonb not null, at timestamptz not null default now(), primary key (who, game));
@@ -96,6 +687,35 @@ create policy "twax listen" on realtime.messages for select to authenticated usi
 drop policy if exists "twax talk" on realtime.messages;
 create policy "twax talk" on realtime.messages for insert to authenticated with check ((select realtime.topic()) like 'twax:%' and (select twax.may_talk((select realtime.topic()))));
 
+-- ---------- Money: one wallet per person, shared with Pixel Market ----------
+create or replace function twax.market_name(uid uuid, n text) returns text language sql stable set search_path = '' as $$
+  select case when exists (select 1 from market.users where lower(username) = lower(left(n, 16)) and twax is distinct from uid) then left(n, 11) || '_' || substr(md5(uid::text), 1, 4) else left(n, 16) end $$;
+create or replace function twax.wallet(uid uuid) returns bigint language plpgsql set search_path = '' as $$
+declare w bigint; u twax.users; begin
+  select id into w from market.users where twax = uid; if w is not null then return w; end if; select * into u from twax.users where id = uid; if u.id is null then return null; end if;
+  perform market.lock(); select id into w from market.users where twax = uid; if w is not null then return w; end if;
+  insert into market.users (email, username, pass, is_admin, created_at, twax) values ('twax:' || uid, twax.market_name(uid, u.name), '', u.role = 'owner' and not exists (select 1 from market.users where is_admin), market.now_ms(), uid) returning id into w;
+  perform market.move(w, 100000, 'Joining money'); perform market.changed(); return w; end $$;
+-- New money comes only from here and from joining.
+create or replace function twax.reward(uid uuid, amount bigint, why text) returns void language plpgsql set search_path = '' as $$
+declare w bigint := twax.wallet(uid); begin perform market.lock(); insert into market.grants (user_id, amount, at) values (w, amount, market.now_ms()); perform market.move(w, amount, why); perform market.changed(); end $$;
+create or replace function twax.worth(w bigint) returns bigint language sql stable set search_path = '' as $$
+  select u.cash + coalesce((select sum(market.cash_for(c, h.units)) from market.holdings h join market.companies c on c.id = h.company_id where h.user_id = u.id), 0)::bigint from market.users u where u.id = w $$;
+-- $100 a day, and $20 more for each day in a row, up to $220. Ready again after 20 hours; a gap of 48 hours starts the streak over.
+create or replace function twax.daily_state(uid uuid) returns jsonb language sql stable set search_path = '' as $$
+  select jsonb_build_object('ready', d.last is null or d.last < now() - interval '20 hours', 'next', d.last + interval '20 hours', 'streak', k.s, 'amount', 10000 + 2000 * least(k.s, 6)) from (select 1) one left join twax.daily d on d.who = uid, lateral (select case when d.last > now() - interval '48 hours' then d.streak else 0 end as s) k $$;
+create or replace function twax.wallet_json(uid uuid) returns jsonb language sql stable set search_path = '' as $$
+  select jsonb_build_object('cash', u.cash, 'worth', twax.worth(u.id), 'daily', twax.daily_state(uid)) from market.users u where u.twax = uid $$;
+-- What everyone can see on someone's page.
+create or replace function twax.page(t twax.users) returns jsonb language sql stable set search_path = '' as $$
+  select jsonb_build_object('id', t.id, 'name', t.name, 'color', t.color, 'role', t.role, 'bio', t.bio, 'joined', t.created_at,
+    'cash', w.cash, 'worth', w.worth, 'rank', (select 1 + count(*) from market.users o join twax.users ou on ou.id = o.twax and not ou.banned where o.id <> w.id and twax.worth(o.id) > w.worth),
+    'shares', (select coalesce(jsonb_agg(jsonb_build_object('ticker', c.ticker, 'name', c.name, 'worth', market.cash_for(c, h.units)) order by market.cash_for(c, h.units) desc), '[]') from market.holdings h join market.companies c on c.id = h.company_id where h.user_id = w.id and h.units > 0 and c.status = 'open'),
+    'messages', (select count(*) from twax.messages where author = t.id and not deleted), 'games', (select count(*) from twax.plays where who = t.id), 'plays', (select coalesce(sum(times), 0) from twax.plays where who = t.id),
+    'favorite', (select g.title from twax.plays p join twax.games g on g.id = p.game and g.published and not g.removed where p.who = t.id order by p.times desc limit 1),
+    'made', (select count(*) from twax.games where author = t.id and published and not removed), 'made_plays', (select coalesce(sum(plays), 0) from twax.games where author = t.id and published and not removed),
+    'events', (select count(*) from twax.attended where who = t.id), 'streak', (twax.daily_state(t.id) ->> 'streak')::int) from (select m.id, m.cash, twax.worth(m.id) as worth from market.users m where m.twax = t.id) w $$;
+
 create or replace function twax.join_site(uid uuid, body jsonb) returns void language plpgsql set search_path = '' as $$
 declare n text := twax.words(body, 'name', 3, 18, 'Your username'); code text := upper(btrim(coalesce(body ->> 'code', ''))); boss boolean := false; begin
   perform twax.need(n ~ '^\w+$', 'Usernames can use letters, numbers and _ only.'); perform twax.need(not exists (select 1 from twax.users where lower(name) = lower(n)), 'That username is taken.');
@@ -108,14 +728,14 @@ create or replace function twax.game_json(g twax.games) returns jsonb language s
   select jsonb_build_object('id', g.id, 'title', g.title, 'about', g.about, 'icon', g.icon, 'color', g.color, 'url', g.url, 'image', g.image, 'keys', g.save_keys, 'author', g.author, 'published', g.published, 'plays', g.plays, 'at', g.at, 'updated', g.updated, 'news', g.news, 'undo', g.old_html is not null) $$;
 
 create or replace function twax.state(me twax.users) returns jsonb language sql stable set search_path = '' as $$
-  select jsonb_build_object('me', jsonb_build_object('id', me.id, 'name', me.name, 'color', me.color, 'role', me.role, 'approved', me.approved, 'muted', me.muted_until),
+  select jsonb_build_object('me', jsonb_build_object('id', me.id, 'name', me.name, 'color', me.color, 'role', me.role, 'approved', me.approved, 'muted', me.muted_until, 'bio', me.bio), 'wallet', twax.wallet_json(me.id),
     'channels', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'kind', kind, 'about', about, 'staff', staff_only, 'last', (select max(m.id) from twax.messages m where m.channel = c.id)) order by pos, id), '[]') from twax.channels c where not staff_only or twax.rank(me.role) >= 1),
     'people', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'color', color, 'role', role) || case when twax.rank(me.role) >= 1 then jsonb_build_object('approved', approved, 'muted', muted_until > now()) else '{}' end), '[]') from (select * from twax.users where not banned order by twax.rank(role) desc, lower(name) limit 2000) u),
     'games', (select coalesce(jsonb_agg(twax.game_json(g) order by g.plays desc, g.at), '[]') from twax.games g where not g.removed and (g.published or g.author = me.id)),
     'played', (select coalesce(jsonb_agg(p.game order by p.last desc), '[]') from twax.plays p where p.who = me.id),
     'calls', (select coalesce(jsonb_agg(jsonb_build_object('who', who, 'channel', channel)), '[]') from twax.calls k where seen > now() - interval '45 seconds' and (twax.rank(me.role) >= 1 or not (select h.staff_only from twax.channels h where h.id = k.channel))),
     'staffCalls', true,
-    'events', (select coalesce(jsonb_agg(jsonb_build_object('id', e.id, 'title', e.title, 'about', e.about, 'channel', e.channel, 'starts', e.starts, 'mins', e.mins, 'by', e.by_who, 'staff', h.staff_only, 'going', (select coalesce(jsonb_agg(a.who), '[]') from twax.answers a join twax.users u on u.id = a.who and not u.banned where a.event = e.id and a.going), 'mine', (select a.going from twax.answers a where a.event = e.id and a.who = me.id)) order by e.starts), '[]') from twax.events e join twax.channels h on h.id = e.channel where e.starts + e.mins * interval '1 minute' > now() and (not h.staff_only or twax.rank(me.role) >= 1)),
+    'events', (select coalesce(jsonb_agg(jsonb_build_object('id', e.id, 'title', e.title, 'about', e.about, 'channel', e.channel, 'starts', e.starts, 'mins', e.mins, 'by', e.by_who, 'staff', h.staff_only, 'going', (select coalesce(jsonb_agg(a.who), '[]') from twax.answers a join twax.users u on u.id = a.who and not u.banned where a.event = e.id and a.going), 'mine', (select a.going from twax.answers a where a.event = e.id and a.who = me.id), 'paid', exists (select 1 from twax.attended d where d.event = e.id and d.who = me.id)) order by e.starts), '[]') from twax.events e join twax.channels h on h.id = e.channel where e.starts + e.mins * interval '1 minute' > now() and (not h.staff_only or twax.rank(me.role) >= 1)),
     'callApproval', twax.setting('call_approval') = 'on',
     'open', case when twax.rank(me.role) >= 1 then (select count(*) from twax.requests where status = 'open') end) $$;
 
@@ -140,7 +760,7 @@ declare c bigint; begin delete from twax.calls where who = target returning chan
 
 create or replace function twax.ban(me twax.users, t twax.users, why text) returns void language plpgsql set search_path = '' as $$
 begin perform twax.need(twax.rank(me.role) >= 2, 'Only head admins and the owner can ban.'); perform twax.need(twax.rank(t.role) < twax.rank(me.role), 'You can''t ban someone at your level or above.');
-  update twax.users set banned = true, ban_reason = left(why, 300), role = 'member' where id = t.id; update twax.requests set status = 'accepted', decided_by = me.id where target = t.id and status = 'open';
+  update twax.users set banned = true, ban_reason = left(why, 300), role = 'member' where id = t.id; update market.users set frozen = true where twax = t.id; delete from market.sessions where user_id in (select id from market.users where twax = t.id); update twax.requests set status = 'accepted', decided_by = me.id where target = t.id and status = 'open';
   perform twax.drop_from_call(t.id); perform twax.note(me.name, 'banned ' || t.name || ': ' || why); perform twax.poke('twax:all', 'people'); perform twax.poke('twax:all', 'banned', jsonb_build_object('who', t.id)); end $$;
 
 drop function if exists twax.handle(twax.users, text, jsonb);
@@ -150,11 +770,24 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
   if b ? 'game' then select * into g from twax.games where id = (b ->> 'game')::uuid and not removed; perform twax.need(g.id is not null and (g.published or g.author = me.id), 'That game is no longer here.'); end if;
   if b ? 'channel' then select * into c from twax.channels where id = (b ->> 'channel')::bigint; perform twax.need(c.id is not null, 'That channel is gone.'); end if;
   case action
-  when 'state' then perform twax.remind(); return twax.state(me);
+  when 'state' then perform twax.wallet(me.id); perform twax.remind(); return twax.state(me);
   when 'profile' then
     v := twax.words(b, 'name', 3, 18, 'Your username'); perform twax.need(v ~ '^\w+$', 'Usernames can use letters, numbers and _ only.'); perform twax.need(not exists (select 1 from twax.users where lower(name) = lower(v) and id <> me.id), 'That username is taken.');
-    perform twax.need(coalesce(b ->> 'color', '') ~ '^#[0-9a-f]{6}$', 'Pick a color.'); update twax.users set name = v, color = b ->> 'color' where id = me.id; perform twax.poke('twax:all', 'people');
-  when 'delete_me' then perform twax.need(me.role <> 'owner', 'The owner account can''t be deleted here.'); perform twax.drop_from_call(me.id); delete from auth.users where id = me.id; perform twax.poke('twax:all', 'people');
+    perform twax.need(coalesce(b ->> 'color', '') ~ '^#[0-9a-f]{6}$', 'Pick a color.'); update twax.users set name = v, color = b ->> 'color', bio = case when b ? 'bio' then twax.words(b, 'bio', 0, 300, 'Your bio') else bio end where id = me.id; update market.users set username = twax.market_name(me.id, v) where twax = me.id; perform twax.poke('twax:all', 'people');
+  when 'delete_me' then perform twax.need(me.role <> 'owner', 'The owner account can''t be deleted here.'); perform twax.drop_from_call(me.id); update market.users set frozen = true, username = 'left_' || id where twax = me.id; delete from market.sessions where user_id in (select id from market.users where twax = me.id); delete from auth.users where id = me.id; perform twax.poke('twax:all', 'people');
+
+  -- Profiles and money
+  when 'page' then if t.id is null then t := me; end if; perform twax.need(not t.banned, 'That person is banned.'); perform twax.wallet(t.id); return twax.page(t);
+  when 'bio' then update twax.users set bio = twax.words(b, 'text', 0, 300, 'Your bio') where id = me.id;
+  when 'daily' then
+    perform pg_advisory_xact_lock(771, hashtext(me.id::text)); perform twax.need((twax.daily_state(me.id) ->> 'ready')::boolean, 'You already claimed today. Come back later.'); i := (twax.daily_state(me.id) ->> 'amount')::bigint; w := (twax.daily_state(me.id) ->> 'streak');
+    insert into twax.daily as d (who, last, streak) values (me.id, now(), 1) on conflict (who) do update set last = now(), streak = w::int + 1, claims = d.claims + 1; perform twax.reward(me.id, i, 'Daily reward, day ' || (w::int + 1)); return twax.wallet_json(me.id) || jsonb_build_object('got', i);
+  when 'market_pass' then i := twax.wallet(me.id); perform twax.need(not (select frozen from market.users where id = i), 'Your market account is frozen. Ask the owner about it.'); delete from market.sessions where user_id = i and expires < market.now_ms() + 29 * 86400000::bigint; return market.start_session(i);
+  when 'event_claim' then -- Paid for turning up: being in the call, or writing in the chat, while the event is on.
+    select e.* into ev from twax.events e join twax.channels h on h.id = e.channel where e.id = (b ->> 'event')::bigint and e.starts <= now() and e.starts + e.mins * interval '1 minute' > now() and (not h.staff_only or lvl >= 1); perform twax.need(ev.id is not null, 'That event is not on right now.');
+    select * into c from twax.channels where id = ev.channel; perform twax.need(case when c.kind = 'call' then exists (select 1 from twax.calls where who = me.id and channel = c.id and seen > now() - interval '45 seconds') else exists (select 1 from twax.messages where author = me.id and channel = c.id and at >= ev.starts) end, case when c.kind = 'call' then 'Join the call first.' else 'Say something in the chat first.' end);
+    perform pg_advisory_xact_lock(771, hashtext(me.id::text)); perform twax.need(not exists (select 1 from twax.attended where who = me.id and event = ev.id), 'You already got paid for this event.'); i := case when (select count(*) from twax.attended where who = me.id and at > now() - interval '20 hours') < 3 then 15000 else 0 end;
+    insert into twax.attended (who, event) values (me.id, ev.id); insert into twax.answers (event, who, going) values (ev.id, me.id, true) on conflict (event, who) do update set going = true; if i > 0 then perform twax.reward(me.id, i, 'Joined the event ' || ev.title); end if; perform twax.poke('twax:all', 'events'); return jsonb_build_object('got', i);
 
   -- Chat
   when 'messages' then
@@ -195,7 +828,7 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
   when 'mute' then
     perform twax.need(lvl >= 2 and twax.rank(t.role) < lvl, 'You can''t mute that person.'); i := least(greatest(coalesce((b ->> 'minutes')::int, 10), 0), 10080); update twax.users set muted_until = case when i = 0 then null else now() + i * interval '1 minute' end where id = t.id; perform twax.note(me.name, case when i = 0 then 'unmuted ' || t.name else 'muted ' || t.name || ' for ' || i || ' minutes' end); perform twax.poke('twax:all', 'people');
   when 'ban' then perform twax.ban(me, t, twax.words(b, 'reason', 3, 300, 'The reason'));
-  when 'unban' then perform twax.need(lvl >= 2, 'Only head admins and the owner can unban.'); update twax.users set banned = false, ban_reason = null where id = t.id; perform twax.note(me.name, 'unbanned ' || t.name); perform twax.poke('twax:all', 'people');
+  when 'unban' then perform twax.need(lvl >= 2, 'Only head admins and the owner can unban.'); update twax.users set banned = false, ban_reason = null where id = t.id; update market.users set frozen = false where twax = t.id; perform twax.note(me.name, 'unbanned ' || t.name); perform twax.poke('twax:all', 'people');
   when 'request' then
     v := case when lvl >= 1 then 'ban' else 'report' end; perform twax.need(t.id <> me.id and t.role <> 'owner', 'You can''t report that person.'); perform twax.need((select count(*) from twax.requests where by_who = me.id and at > now() - interval '1 hour') < 10, 'You have sent a lot of these. Try again in an hour.');
     insert into twax.requests (target, by_who, kind, reason) values (t.id, me.id, v, twax.words(b, 'reason', 3, 300, 'The reason')); perform twax.poke('twax:staff', 'requests');
@@ -254,5 +887,8 @@ revoke all on all functions in schema twax from public, anon, authenticated;
 grant execute on function twax.may_hear(text), twax.may_talk(text) to authenticated;
 revoke all on function public.twax(text, jsonb) from public, anon;
 grant execute on function public.twax(text, jsonb) to authenticated;
+
+-- The market owner is always the Twaxitivity owner.
+update market.users m set is_admin = false where is_admin and not exists (select 1 from twax.users u where u.id = m.twax and u.role = 'owner'); update market.users m set is_admin = true from twax.users u where u.id = m.twax and u.role = 'owner' and not m.is_admin;
 
 select value as "Your owner code (keep it private)" from twax.settings where key = 'owner_code';

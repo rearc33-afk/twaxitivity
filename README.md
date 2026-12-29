@@ -17,6 +17,19 @@ The Create tab writes a request for ChatGPT and imports its answer: `index.html`
 
 There is no real Node.js server. `docs/node.js` gives `server.js` the parts of Node.js that games use (Express routes, Socket.IO, ws, in-memory files) and runs it in the browser of the player who has been there longest. If they leave, it starts again on someone else's, so what it kept in memory is lost. Player progress belongs in `Twax.save()`. `games/` has examples.
 
+## Money and profiles
+
+Pixel Market is built in as its own tab (`docs/market`), and everyone's Twax account is their market account. Joining gives $1,000. After that, new money only comes from:
+
+- **Daily reward:** $100, plus $20 for each day in a row, up to $220.
+- **Events:** $150 for being in the call, or writing in the chat, while the event is on. Up to 3 a day.
+
+The owner adds companies and settles transfers under **Run market**, which also checks that all the money adds up. It is all pretend money.
+
+Everyone has a page with their bio, money, shares, stats and the games they made. Anyone logged in can see it. It never shows emails.
+
+The separate Pixel Market site keeps its own database. Nothing was moved from it.
+
 ## Events
 
 Admins, head admins and the owner can schedule an event in any chat or call. People join or decline it. Those who join get reminders an hour before, 10 minutes before and at the start while the site is open, and can add it to their own calendar for when it isn't. Chat also gets a message 10 minutes before and at the start.
@@ -44,4 +57,4 @@ Nobody can act on someone at their own level or above.
 - Supabase pauses free projects nobody uses for about a week. Open the project to wake it.
 - Lost the owner code? Run `select value from twax.settings where key = 'owner_code'` in the SQL Editor.
 
-Fonts: Bricolage Grotesque and Figtree (SIL OFL). Library: supabase-js (MIT).
+Fonts: Bricolage Grotesque and Figtree (SIL OFL). The market uses Press Start 2P and VT323 (SIL OFL). Library: supabase-js (MIT).

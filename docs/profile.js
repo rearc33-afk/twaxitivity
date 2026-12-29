@@ -1,0 +1,36 @@
+// Everyone's page: bio, money, stats and games. Also the daily reward and the Pixel Market tab.
+import { api, h, act, toast, form, face, icon, ROLES, rank, plural } from './lib.js';
+export const money = (c) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: c % 100 ? 2 : 0 }).format((c || 0) / 100);
+const gone = (t) => { const m = Math.max(1, Math.ceil((new Date(t) - Date.now()) / 6e4)); return m < 60 ? plural(m, 'minute') : plural(Math.round(m / 60), 'hour'); };
+export const dailyReady = (app) => !!app.wallet && (app.wallet.daily.ready || new Date(app.wallet.daily.next) <= new Date());
+
+function daily(app) {
+  const d = app.wallet?.daily; if (!d) return null; const ready = dailyReady(app); return h('div', { class: 'daily' + (ready ? ' ready' : '') }, h('div', { class: 'grow' }, h('b', {}, ready ? `Your ${money(d.amount)} daily reward is ready` : `Next daily reward in ${gone(d.next)}`), h('div', { class: 'dim' }, d.streak ? `${plural(d.streak, 'day')} in a row. ` : '', 'Come back every day and it grows, up to $220.')), h('button', { class: 'btn go', disabled: !ready, onclick: act(async () => { const r = await api('daily'); toast(`You got ${money(r.got)}!`); await app.refresh(); }) }, ready ? 'Claim' : 'Claimed'));
+}
+const stat = (n, t) => h('div', { class: 'stat' }, h('b', {}, n), h('span', {}, t));
+export function profilePage(app, id) {
+  const el = h('div', { class: 'page prof' }, h('p', { class: 'dim' }, 'Loading...')), self = id === app.me.id;
+  const load = async () => {
+    let p; try { p = await api('page', { user: id }); } catch (e) { el.replaceChildren(h('p', { class: 'note' }, /Unknown action/.test(e.message) ? 'Profiles are not set up yet. The owner needs to run the newest setup.sql in Supabase.' : e.message)); return; } const on = app.online.get(id), g = on?.game && app.games.find((x) => x.id === on.game), made = app.games.filter((x) => x.author === id && x.published);
+    el.replaceChildren(h('div', { class: 'phead' }, face(p, 'huge'), h('div', { class: 'grow' }, h('h1', {}, p.name), h('p', { class: 'dim' }, rank(p.role) > 0 && h('span', { class: 'badge ' + p.role }, ROLES[p.role]), rank(p.role) > 0 && ' ', on ? (g ? `Playing ${g.title}` : 'Online') : 'Offline', `, joined ${new Date(p.joined).toLocaleDateString([], { month: 'long', year: 'numeric' })}`), h('p', { class: 'bio' }, p.bio || (self ? 'You have no bio yet. Tell people about yourself.' : 'No bio yet.')), h('div', { class: 'row' }, self ? [h('button', { class: 'btn', onclick: () => form('Your bio', [['text', 'About you', { area: 4, max: 300, value: p.bio, hint: "Everyone can read this. Don't share your full name, school, address or phone number." }]], 'Save bio', async (d) => { await api('bio', d); toast('Bio saved.'); await load(); }) }, p.bio ? 'Edit bio' : 'Write a bio'), h('a', { class: 'btn', href: '#/you' }, 'Settings')] : h('button', { class: 'btn', onclick: () => app.card(id) }, 'More')))),
+      self && daily(app),
+      h('section', {}, h('h2', {}, 'Money'), h('div', { class: 'stats' }, stat(money(p.cash), 'Cash'), stat(money(p.worth), 'Worth with shares'), stat('#' + p.rank, 'Richest player')), p.shares.length > 0 && h('p', {}, 'Owns ', p.shares.slice(0, 8).map((s, i) => [i ? ', ' : '', h('b', {}, s.ticker), ` ${money(s.worth)}`])), self && h('div', { class: 'row' }, h('a', { class: 'btn go', href: '#/market' }, 'Open Pixel Market'))),
+      h('section', {}, h('h2', {}, 'Stats'), h('div', { class: 'stats' }, stat(p.games, p.games === 1 ? 'Game played' : 'Games played'), stat(p.plays, 'Times played'), stat(p.messages, p.messages === 1 ? 'Message' : 'Messages'), stat(p.events, p.events === 1 ? 'Event joined' : 'Events joined'), stat(p.streak, 'Day streak'), stat(p.made, p.made === 1 ? 'Game made' : 'Games made'), p.made > 0 && stat(p.made_plays, 'Plays on their games')), p.favorite && h('p', {}, 'Plays most: ', h('b', {}, p.favorite))),
+      made.length > 0 && h('section', {}, h('h2', {}, self ? 'Games you made' : `Games by ${p.name}`), h('div', { class: 'grid' }, made.map(app.gcard))));
+  }; el.reload = load; load(); return el;
+}
+
+// Pixel Market runs in a frame. A short-lived pass signs it in, so there is no second account.
+const PASS = 'twax-market-pass';
+export function marketTab(app) {
+  const el = h('div', { class: 'market' }, h('p', { class: 'dim pad' }, 'Opening Pixel Market...')); let frame, tries = 0;
+  const enter = async () => { try { const r = await api('market_pass'); localStorage.setItem(PASS, r.token); if (!frame) { frame = h('iframe', { src: 'market/index.html', title: 'Pixel Market' }); el.replaceChildren(frame); } else frame.contentWindow.location.reload(); } catch (e) { el.replaceChildren(h('p', { class: 'note pad' }, /Unknown action/.test(e.message) ? 'Pixel Market is not set up here yet. The owner needs to run the newest setup.sql in Supabase.' : e.message)); } };
+  const on = (e) => { if (!el.isConnected && frame) return removeEventListener('message', on); if (frame && e.source === frame.contentWindow && e.origin === location.origin && e.data === 'market-login' && ++tries < 4) enter(); }; addEventListener('message', on); enter(); return el;
+}
+export const forget = () => localStorage.removeItem(PASS);
+
+// ---------- Paid for turning up at an event ----------
+const asked = new Map();
+export async function attend(app, inCall, wrote) {
+  for (const e of app.events || []) { const t = new Date(e.starts) - Date.now(); if (e.paid !== false || t > 0 || t + e.mins * 6e4 < 0 || (e.channel !== inCall && e.channel !== wrote) || Date.now() - (asked.get(e.id) || 0) < 20000) continue; asked.set(e.id, Date.now()); try { const r = await api('event_claim', { event: e.id }); e.paid = true; toast(r.got ? `You got ${money(r.got)} for joining ${e.title}!` : `Thanks for joining ${e.title}! You already got paid for 3 events today.`); await app.refresh(); } catch { /* tried again later */ } }
+}
