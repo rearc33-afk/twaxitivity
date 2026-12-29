@@ -4,7 +4,7 @@ Play games, make your own with AI, chat, and call. The site is the `docs` folder
 
 ## Set it up
 
-Twaxitivity uses the same Supabase project as Pixel Market. It keeps its own separate tables and doesn't touch Pixel Market's. To use another project, change `docs/config.js`.
+Twaxitivity has its own Supabase project, set in `docs/config.js`. To use another project, change the address and publishable key there.
 
 1. **Database.** In Supabase, open **SQL Editor**, paste in all of `supabase/setup.sql` and press **Run**. The result shows your **owner code**. Keep it private.
 2. **Sign-ups.** Open **Authentication > Sign In / Providers > Email** and turn off **Confirm email**. Supabase's built-in email only reaches your own team, so nobody else could finish signing up with it on.
