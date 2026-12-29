@@ -11,15 +11,16 @@ Twaxitivity has its own Supabase project, set in `docs/config.js`. To use anothe
 3. **Website.** In this repository, open **Settings > Pages > Deploy from a branch**, pick `main` and `/docs`, then **Save**. Name the repository `twaxitivity` and keep it on the same GitHub account as the games: that shared address is what lets their saves sync.
 4. **Become the owner.** Create your account on the site with the owner code in the Code box. Do this before sharing the link. The code works once.
 
-### AI game maker (optional)
+### AI game maker
 
-Without this, the Create tab still works: people can copy a ready-made prompt into any AI chat and paste the code back.
+The AI on the Create tab runs inside each player's own browser with [WebLLM](https://github.com/mlc-ai/web-llm). It is free and needs no key or setup from you.
 
-1. Get an API key from the [Claude Console](https://platform.claude.com). It is paid, so an adult should set it up, with a monthly spend limit.
-2. In Supabase, open **Edge Functions**, deploy a new function named exactly `twax-make` using the code in `supabase/functions/twax-make/index.ts`.
-3. Under **Edge Functions > Secrets**, add `ANTHROPIC_API_KEY`. Never put this key in GitHub.
+- The first use downloads a model from huggingface.co: Smarter (Qwen2.5-Coder 3B, about 1.8 GB) or Quick (1.5B, about 0.9 GB). It then stays in the browser. The 3B model's license is for non-commercial use only, so don't charge money for it.
+- It needs a fairly new computer and an up-to-date Chrome or Edge. Networks that block huggingface.co or raw.githubusercontent.com stop the download.
+- It starts from the closest working game in `docs/bases.js` and rewrites it to fit the idea, using the small engine in `docs/kit.js`. The site test-runs the result and has the AI fix errors. If it stays broken, the player gets the working starter. Add more starters to give the AI more kinds of games.
+- **Copy prompt for another AI** works everywhere: paste the code you get back under Code.
 
-Each person gets 10 AI builds a day. The owner can change that on the Staff page. It uses Claude Opus 5.6, which keeps requests for 30 days, and falls back to another Claude model if a request is declined.
+`docs/ai-worker.js` is built from `tools/ai-worker.src.js` with `npm install && npm run worker`.
 
 ## Who can do what
 
@@ -43,4 +44,4 @@ Nobody can act on someone at their own level or above.
 - Supabase pauses free projects nobody uses for about a week. Open the project to wake it.
 - Lost the owner code? Run `select value from twax.settings where key = 'owner_code'` in the SQL Editor.
 
-Fonts: Bricolage Grotesque and Figtree (SIL OFL). Library: supabase-js (MIT).
+Fonts: Bricolage Grotesque and Figtree (SIL OFL). Libraries: supabase-js (MIT), WebLLM (Apache 2.0).

@@ -1,10 +1,11 @@
 // Plays games and syncs their progress to the Twax account.
 import { api, h, $, icon, toast } from './lib.js';
+import { KIT, MARK } from './kit.js';
 
 // Games other people made run in a sandbox: no network, no access to this site or its login.
-const LOCK = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; worker-src blob:; form-action 'none'">`;
+const LOCK = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; worker-src blob:; form-action 'none'">`;
 const js = (v) => JSON.stringify(v ?? null).replace(/</g, '\\u003c').replace(/\u2028|\u2029/g, '');
-export const wrap = (html, name, save) => `<!doctype html>${LOCK}<script>window.Twax={player:${js(name)},_d:${js(save)},load(){return Promise.resolve(this._d)},save(d){this._d=d;parent.postMessage({twax:'save',data:JSON.parse(JSON.stringify(d===undefined?null:d))},'*')}}</script>${html}`;
+export const wrap = (html, name, save) => `<!doctype html>${LOCK}<script>window.Twax={player:${js(name)},_d:${js(save)},load(){return Promise.resolve(this._d)},save(d){this._d=d;parent.postMessage({twax:'save',data:JSON.parse(JSON.stringify(d===undefined?null:d))},'*')}}</script>${html.startsWith(MARK) ? KIT : ''}${html}`;
 export const sandbox = (html, name, save) => h('iframe', { class: 'game', sandbox: 'allow-scripts allow-pointer-lock', allow: 'autoplay; fullscreen; gamepad', srcdoc: wrap(html, name, save), title: 'Game' });
 
 let now = null;
