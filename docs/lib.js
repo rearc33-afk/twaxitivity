@@ -1,0 +1,33 @@
+// Small shared helpers: safe element building, the database call, dialogs and toasts.
+import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+export const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storageKey: 'twaxitivity-login' } });
+export const $ = (s, r = document) => r.querySelector(s);
+const SVG = new Set(['svg', 'path', 'circle', 'rect']);
+// Strings always become text, never HTML, so nothing a person types can run.
+export function h(tag, props = {}, ...kids) {
+  const el = SVG.has(tag) ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) { if (k.startsWith('on')) el.addEventListener(k.slice(2), v); else if (k === 'style') el.style.cssText = v; else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v); }
+  el.append(...kids.flat(9).filter((x) => x != null && x !== false)); return el;
+}
+const P = { games: 'M7 7h10a5 5 0 0 1 5 5v2a4 4 0 0 1-7 2.6H9A4 4 0 0 1 2 14v-2a5 5 0 0 1 5-5zM8 10v4M6 12h4M16 11h.01M18 13h.01', chat: 'M4 5h16v11H9l-5 4z', make: 'M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3', staff: 'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z', mic: 'M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3', cam: 'M3 7h12v10H3zM15 11l6-3v8l-6-3', screen: 'M3 5h18v11H3zM9 20h6M12 16v4', leave: 'M3 14c5-5 13-5 18 0l-3 3-4-2v-3h-4v3l-4 2z', trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', x: 'M6 6l12 12M18 6L6 18', full: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', search: 'M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM16 16l5 5', call: 'M5 4h4l2 5-3 2a12 12 0 0 0 5 5l2-3 5 2v4c0 1-1 2-2 2C10 21 3 14 3 6c0-1 1-2 2-2z', plus: 'M12 5v14M5 12h14', kick: 'M10 4H4v16h6M9 12h11M16 8l4 4-4 4' };
+export const icon = (n) => h('svg', { viewBox: '0 0 24 24', class: 'ic', 'aria-hidden': 'true' }, h('path', { d: P[n] }));
+export async function api(action, body = {}) {
+  const { data, error } = await sb.rpc('twax', { action, body });
+  if (error) throw new Error(error.code === 'PGRST202' ? "Twaxitivity's database isn't set up yet. The owner needs to run setup.sql in Supabase." : error.code === 'P0001' ? error.message : /fetch|network/i.test(error.message) ? "Can't reach Twaxitivity. Check your connection." : 'Something went wrong. Try again.');
+  if (typeof data?.banned === 'string') { dispatchEvent(new CustomEvent('twax-banned', { detail: data.banned })); throw Object.assign(new Error('This account is banned.'), { banned: true }); }
+  return data;
+}
+let tt; export function toast(msg) { const t = $('#toast'); t.textContent = msg; try { t.hidePopover(); } catch { /* not open */ } t.showPopover?.(); clearTimeout(tt); tt = setTimeout(() => { try { t.hidePopover(); } catch { /* closed */ } }, 4500); }
+// Runs work, shows any problem as a toast, and blocks double clicks on the button.
+export const act = (fn) => async (e) => { const b = e?.currentTarget; if (b?.disabled) return; if (b && 'disabled' in b) b.disabled = true; try { return await fn(e); } catch (x) { toast(x.message); } finally { if (b && 'disabled' in b) b.disabled = false; } };
+export function box(...kids) { const d = $('#box'); d.replaceChildren(h('button', { class: 'x', 'aria-label': 'Close', onclick: () => d.close() }, icon('x')), ...kids.flat().filter(Boolean)); if (!d.open) d.showModal(); return d; }
+export const shut = () => $('#box').close();
+export function form(title, fields, go, fn, note) {
+  const err = h('p', { class: 'err', role: 'alert' }), f = h('form', { onsubmit: async (e) => { e.preventDefault(); const b = $('.go', f); b.disabled = true; err.textContent = ''; try { await fn(Object.fromEntries(new FormData(f))); shut(); } catch (x) { err.textContent = x.message; } finally { b.disabled = false; } } }, h('h2', {}, title), note && h('p', { class: 'dim' }, note), fields.map(field), err, h('button', { class: 'btn go' }, go)); box(f); $('input,textarea,select', f)?.focus();
+}
+export const field = ([name, label, o = {}]) => h('label', { class: 'field' }, h('span', {}, label), o.area ? h('textarea', { name, rows: o.area, maxlength: o.max, required: o.req }, o.value || '') : o.pick ? h('select', { name }, o.pick.map(([v, t]) => h('option', { value: v, selected: v === o.value }, t))) : h('input', { name, type: o.type || 'text', value: o.value, maxlength: o.max, minlength: o.min, required: o.req, placeholder: o.ph, autocomplete: o.auto || 'off' }), o.hint && h('small', { class: 'dim' }, o.hint));
+export const confirmBox = (q, yes, fn) => box(h('h2', {}, q), h('div', { class: 'row' }, h('button', { class: 'btn bad', onclick: act(async () => { await fn(); shut(); }) }, yes), h('button', { class: 'btn', onclick: shut }, 'Cancel')));
+export const plural = (n, w) => `${Number(n).toLocaleString('en-US')} ${w}${n === 1 ? '' : 's'}`;
+export const ROLES = { owner: 'Owner', head_admin: 'Head admin', admin: 'Admin', member: 'Member' }, rank = (r) => ({ owner: 3, head_admin: 2, admin: 1 }[r] || 0);
+export const COLORS = ['#2f6bff', '#ff5a36', '#12a071', '#b548e0', '#e0a100', '#e23d74', '#0e9fc4', '#5c6675'];
+export const face = (p, cls = '') => h('span', { class: 'face ' + cls, style: `background:${p?.color || '#5c6675'}`, 'aria-hidden': 'true' }, (p?.name || '?')[0].toUpperCase());
