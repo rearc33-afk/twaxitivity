@@ -1,7 +1,0 @@
-{
-  "name": "twaxitivity",
-  "private": true,
-  "type": "module",
-  "scripts": { "worker": "esbuild tools/ai-worker.src.js --bundle --minify --format=iife --platform=browser --external:url --outfile=docs/ai-worker.js" },
-  "devDependencies": { "@mlc-ai/web-llm": "0.2.89", "esbuild": "*" }
-}

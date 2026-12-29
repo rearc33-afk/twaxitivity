@@ -1,6 +1,6 @@
 # Twaxitivity
 
-Play games, make your own with AI, chat, and call. The site is the `docs` folder on GitHub Pages. Accounts, chat, roles and saves live in Supabase, and `supabase/setup.sql` enforces every rule.
+Play games, make your own, chat, call, and plan events. The site is the `docs` folder on GitHub Pages. Accounts, chat, roles and saves live in Supabase, and `supabase/setup.sql` enforces every rule.
 
 ## Set it up
 
@@ -11,23 +11,22 @@ Twaxitivity has its own Supabase project, set in `docs/config.js`. To use anothe
 3. **Website.** In this repository, open **Settings > Pages > Deploy from a branch**, pick `main` and `/docs`, then **Save**. Name the repository `twaxitivity` and keep it on the same GitHub account as the games: that shared address is what lets their saves sync.
 4. **Become the owner.** Create your account on the site with the owner code in the Code box. Do this before sharing the link. The code works once.
 
-### AI game maker
+## Making games
 
-The AI on the Create tab runs inside each player's own browser with [WebLLM](https://github.com/mlc-ai/web-llm). It is free and needs no key or setup from you.
+The Create tab writes a request for ChatGPT and imports its answer: `index.html`, plus a `server.js` for online games.
 
-- The first use downloads a model from huggingface.co: Smarter (Qwen2.5-Coder 3B, about 1.8 GB) or Quick (1.5B, about 0.9 GB). It then stays in the browser. The 3B model's license is for non-commercial use only, so don't charge money for it.
-- It needs a fairly new computer and an up-to-date Chrome or Edge. Networks that block huggingface.co or raw.githubusercontent.com stop the download.
-- It starts from the closest working game in `docs/bases.js` and rewrites it to fit the idea, using the small engine in `docs/kit.js`. The site test-runs the result and has the AI fix errors. If it stays broken, the player gets the working starter. Add more starters to give the AI more kinds of games.
-- **Copy prompt for another AI** works everywhere: paste the code you get back under Code.
+There is no real Node.js server. `docs/node.js` gives `server.js` the parts of Node.js that games use (Express routes, Socket.IO, ws, in-memory files) and runs it in the browser of the player who has been there longest. If they leave, it starts again on someone else's, so what it kept in memory is lost. Player progress belongs in `Twax.save()`. `games/` has examples.
 
-`docs/ai-worker.js` is built from `tools/ai-worker.src.js` with `npm install && npm run worker`.
+## Events
+
+Admins, head admins and the owner can schedule an event in any chat or call. People join or decline it. Those who join get reminders an hour before, 10 minutes before and at the start while the site is open, and can add it to their own calendar for when it isn't. Chat also gets a message 10 minutes before and at the start.
 
 ## Who can do what
 
 | | Member | Admin | Head admin | Owner |
 | --- | --- | --- | --- | --- |
 | Chat, play, make games, report people | yes | yes | yes | yes |
-| Join admin-only calls, kick from calls, ask for a ban | | yes | yes | yes |
+| Create events, join admin-only calls, kick from calls, ask for a ban | | yes | yes | yes |
 | Ban, mute, delete messages, remove player-made games | | | yes | yes |
 | Make people admin or member | | | yes | yes |
 | Make head admins, add channels, admin-only calls and games by link, settings | | | | yes |
@@ -45,4 +44,4 @@ Nobody can act on someone at their own level or above.
 - Supabase pauses free projects nobody uses for about a week. Open the project to wake it.
 - Lost the owner code? Run `select value from twax.settings where key = 'owner_code'` in the SQL Editor.
 
-Fonts: Bricolage Grotesque and Figtree (SIL OFL). Libraries: supabase-js (MIT), WebLLM (Apache 2.0).
+Fonts: Bricolage Grotesque and Figtree (SIL OFL). Library: supabase-js (MIT).

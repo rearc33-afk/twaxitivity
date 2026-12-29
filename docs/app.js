@@ -2,6 +2,7 @@ import { sb, api, h, $, icon, act, toast, box, shut, form, field, confirmBox, pl
 import { play, stop, playing } from './player.js';
 import { Call } from './call.js';
 import { maker } from './maker.js';
+import { eventsPage, waiting, banner, remind } from './events.js';
 
 const root = $('#app'), app = { me: null, channels: [], people: new Map(), games: [], played: [], calls: [], online: new Map(), msgs: new Map(), q: '' };
 app.person = (id) => app.people.get(id) || (id === app.me?.id ? app.me : { id, name: 'Someone', color: '#5c6675', role: 'member' });
@@ -9,13 +10,13 @@ const call = new Call(app), clock = (t) => { const d = new Date(t), today = d.to
 const readKey = 'twax.read', reads = JSON.parse(localStorage.getItem(readKey) || '{}'), markRead = (c, id) => { if (id > (reads[c] || 0)) { reads[c] = id; localStorage.setItem(readKey, JSON.stringify(reads)); } };
 
 // ---------- Loading and live updates ----------
-function take(s) { app.me = s.me; app.channels = s.channels; app.people = new Map(s.people.map((p) => [p.id, p])); app.games = s.games; app.played = s.played; app.calls = s.calls; app.open = s.open; app.callApproval = s.callApproval; app.staffCalls = s.staffCalls; }
+function take(s) { app.me = s.me; app.channels = s.channels; app.people = new Map(s.people.map((p) => [p.id, p])); app.games = s.games; app.played = s.played; app.calls = s.calls; app.open = s.open; app.callApproval = s.callApproval; app.staffCalls = s.staffCalls; app.events = s.events; remind(app); }
 let loading = null, again = false;
 app.refresh = async () => { if (loading) { again = true; return loading; } loading = (async () => { do { again = false; const s = await api('state'); if (s.join) return gate('name'); take(s); } while (again); const old = shown; render(); if (view()[0] === 'staff' && old === shown && !root.querySelector('main :is(input):focus')) drawStaff(true); })().finally(() => (loading = null)); return loading; };
 let soonT; const soon = () => { clearTimeout(soonT); soonT = setTimeout(() => app.refresh().catch(() => {}), 150 + Math.random() * 500); };
 let live = [], onlineCh, timer;
 async function connect() {
-  disconnect(); await sb.realtime.setAuth(); const all = sb.channel('twax:all', { config: { private: true } }); all.on('broadcast', { event: 'chat' }, ({ payload: p }) => gotChat(p)); for (const e of ['people', 'games', 'calls']) all.on('broadcast', { event: e }, soon); all.on('broadcast', { event: 'banned' }, ({ payload }) => { if (payload.who === app.me.id) app.refresh().catch(() => {}); }); all.subscribe((s) => { if (s === 'SUBSCRIBED') catchUp(); });
+  disconnect(); await sb.realtime.setAuth(); const all = sb.channel('twax:all', { config: { private: true } }); all.on('broadcast', { event: 'chat' }, ({ payload: p }) => gotChat(p)); for (const e of ['people', 'games', 'calls', 'events']) all.on('broadcast', { event: e }, soon); all.on('broadcast', { event: 'banned' }, ({ payload }) => { if (payload.who === app.me.id) app.refresh().catch(() => {}); }); all.subscribe((s) => { if (s === 'SUBSCRIBED') catchUp(); });
   onlineCh = sb.channel('twax:online', { config: { private: true, presence: { key: app.me.id, enabled: true } } }); onlineCh.on('presence', { event: 'sync' }, () => { app.online = new Map(Object.entries(onlineCh.presenceState()).map(([k, v]) => [k, v.at(-1)])); drawPeople(); drawCounts(); }).subscribe((s) => { if (s === 'SUBSCRIBED') here(); }); live = [all, onlineCh];
   if (rank(app.me.role) >= 1) { const st = sb.channel('twax:staff', { config: { private: true } }); st.on('broadcast', { event: 'requests' }, () => { soon(); if (view()[0] === 'staff') drawStaff(); }).subscribe(); live.push(st); } live.role = app.me.role; timer = setInterval(() => { if (!document.hidden) { app.refresh().catch(() => {}); catchUp(); } }, 30000); // In case a live message was missed.
 }
@@ -48,8 +49,8 @@ function build() {
 }
 function render() {
   if (!app.me) return; if (!shell) build(); if (live.length && live.role !== app.me.role) connect(); const [v, id] = view(), unread = app.channels.some((c) => c.last && c.last > (reads[c.id] || 0));
-  shell.nav.replaceChildren(...[['games', 'Games', 'games'], ['chat', 'Chat', 'chat', unread && v !== 'chat'], ['create', 'Create', 'make'], rank(app.me.role) >= 1 && ['staff', 'Staff', 'staff', app.open > 0]].filter(Boolean).map(([k, t, i, dot]) => h('a', { href: '#/' + k, 'aria-current': v === k || (k === 'games' && v === 'game') ? 'page' : null }, icon(i), h('span', {}, t), dot && h('i', { class: 'dot', title: 'New' })))); shell.you.replaceChildren(face(app.me), h('span', {}, app.me.name));
-  const key = v + '/' + (v === 'chat' ? '' : id || ''), fresh = key !== shown; shown = key; shell.main.className = 'v-' + v; if (v === 'chat') return drawChat(+id || first()); if (v === 'create') { const p = maker(app, id); if (shell.main.firstChild !== p) shell.main.replaceChildren(p); } else if (v === 'staff') { if (fresh) drawStaff(); } else if (v === 'you') { if (fresh) shell.main.replaceChildren(youPage()); } else if (v === 'game') shell.main.replaceChildren(gamePage(id)); else shell.main.replaceChildren(gamesPage()); if (fresh) shell.main.scrollTop = 0; miniCall();
+  shell.nav.replaceChildren(...[['games', 'Games', 'games'], ['chat', 'Chat', 'chat', unread && v !== 'chat'], ['events', 'Events', 'event', waiting(app) > 0], ['create', 'Create', 'make'], rank(app.me.role) >= 1 && ['staff', 'Staff', 'staff', app.open > 0]].filter(Boolean).map(([k, t, i, dot]) => h('a', { href: '#/' + k, 'aria-current': v === k || (k === 'games' && v === 'game') ? 'page' : null }, icon(i), h('span', {}, t), dot && h('i', { class: 'dot', title: 'New' })))); shell.you.replaceChildren(face(app.me), h('span', {}, app.me.name));
+  const key = v + '/' + (v === 'chat' ? '' : id || ''), fresh = key !== shown; shown = key; shell.main.className = 'v-' + v; if (v === 'chat') return drawChat(+id || first()); if (v === 'create') { const p = maker(app, id); if (shell.main.firstChild !== p) shell.main.replaceChildren(p); } else if (v === 'staff') { if (fresh) drawStaff(); } else if (v === 'events') shell.main.replaceChildren(eventsPage(app)); else if (v === 'you') { if (fresh) shell.main.replaceChildren(youPage()); } else if (v === 'game') shell.main.replaceChildren(gamePage(id)); else shell.main.replaceChildren(gamesPage()); if (fresh) shell.main.scrollTop = 0; miniCall();
 }
 addEventListener('hashchange', render);
 
@@ -61,7 +62,7 @@ function drawCounts() { for (const e of document.querySelectorAll('[data-count]'
 function gamesPage() {
   const pub = app.games.filter((g) => g.published), q = app.q.trim().toLowerCase(); if (q) { const hit = pub.filter((g) => `${g.title} ${g.about} ${by(g)}`.toLowerCase().includes(q)).sort((a, b) => b.title.toLowerCase().includes(q) - a.title.toLowerCase().includes(q)); return h('div', { class: 'page' }, h('h1', {}, hit.length ? `Results for "${app.q.trim()}"` : `No games match "${app.q.trim()}"`), hit.length ? h('div', { class: 'grid' }, hit.map(card)) : h('p', {}, 'Try another word, or ', h('a', { href: '#/create/new' }, 'make it yourself'), '.')); }
   const back = app.played.map((id) => pub.find((g) => g.id === id)).filter(Boolean).slice(0, 6), made = pub.filter((g) => g.author), site = pub.filter((g) => !g.author), row = (t, l) => l.length > 0 && h('section', {}, h('h2', {}, t), h('div', { class: 'grid' }, l.map(card)));
-  return h('div', { class: 'page' }, row('Keep playing', back), row('Games', site), h('section', {}, h('h2', {}, 'Made by players'), h('div', { class: 'grid' }, made.map(card), h('a', { class: 'gcard new', href: '#/create/new' }, h('span', { class: 'thumb' }, icon('plus')), h('b', {}, 'Make a game'), h('span', { class: 'dim' }, 'Describe it, AI builds it')))));
+  return h('div', { class: 'page' }, row('Keep playing', back), row('Games', site), h('section', {}, h('h2', {}, 'Made by players'), h('div', { class: 'grid' }, made.map(card), h('a', { class: 'gcard new', href: '#/create/new' }, h('span', { class: 'thumb' }, icon('plus')), h('b', {}, 'Make a game'), h('span', { class: 'dim' }, 'Import one from ChatGPT')))));
 }
 function gamePage(id) {
   const g = app.games.find((x) => x.id === id); if (!g) return h('div', { class: 'page' }, h('p', {}, 'That game is no longer here.'), h('a', { class: 'btn', href: '#/games' }, 'All games')); const a = g.author && app.person(g.author), can = app.me.role === 'owner' || g.author === app.me.id || (app.me.role === 'head_admin' && g.author && rank(a.role) < 2), who = [...app.online].filter(([, o]) => o.game === id).map(([p]) => app.person(p));
@@ -77,6 +78,7 @@ function drawChat(id) {
   if (chat.id !== c.id || !chat.mid.childElementCount) { chat.id = c.id; chat.el.classList.toggle('pick', !view()[1]); c.kind === 'call' ? callPane(c) : textPane(c); } else if (c.kind === 'call') callPane(c); chat.el.classList.toggle('pick', !view()[1]); drawChannels(); drawPeople(); miniCall(); lockBox();
 }
 function drawChannels() {
+  if (chat && view()[0] === 'chat') { const b = banner(app, chat.id), old = chat.mid.querySelector('.ebar'); if (old) old.remove(); if (b) chat.mid.querySelector('.chead')?.after(b); }
   if (!chat || view()[0] !== 'chat') return; const o = app.me.role === 'owner', item = (c) => { const inC = app.calls.filter((x) => x.channel === c.id); return h('div', { class: 'chan' }, h('a', { href: '#/chat/' + c.id, 'aria-current': c.id === chat.id ? 'page' : null, class: c.kind === 'text' && c.last > (reads[c.id] || 0) ? 'new' : '' }, c.kind === 'call' ? icon('call') : h('span', { class: 'hash' }, '#'), h('span', { class: 'grow' }, c.name), c.staff && h('span', { class: 'badge' }, 'Admins')), o && c.id !== app.channels[0].id && h('button', { class: 'tiny', 'aria-label': 'Remove ' + c.name, onclick: () => confirmBox(`Remove ${c.name} and everything in it?`, 'Remove it', async () => { await api('channel_remove', { channel: c.id }); if (chat.id === c.id) location.hash = '#/chat'; await app.refresh(); }) }, icon('trash')), inC.map((x) => { const p = app.person(x.who); return h('button', { class: 'incall', onclick: () => card2(p.id) }, face(p, 'sm'), p.name); })); }, add = (kind) => o && h('button', { class: 'tiny', 'aria-label': 'Add channel', onclick: () => form(kind === 'call' ? 'New call channel' : 'New chat channel', [['name', 'Name', { max: 24, req: true }], ...(kind === 'text' ? [['about', 'What it is for', { max: 80 }]] : app.staffCalls ? [['staff', 'Who can join', { pick: [['false', 'Everyone'], ['true', 'Admins only']] }]] : [])], 'Add channel', async (d) => { await api('channel_add', { ...d, kind }); await app.refresh(); }, kind === 'call' && !app.staffCalls && 'To make admin-only calls, run the newest setup.sql in Supabase first.') }, icon('plus'));
   chat.chans.replaceChildren(h('h2', {}, 'Chat', add('text')), ...app.channels.filter((c) => c.kind === 'text').map(item), h('h2', {}, 'Calls', add('call')), ...app.channels.filter((c) => c.kind === 'call').map(item));
 }
@@ -124,5 +126,6 @@ function youPage() {
 }
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden && app.me) { app.refresh().catch(() => {}); catchUp(); } });
+setInterval(() => remind(app), 15000);
 addEventListener('pagehide', () => { if (call.on) call.leave(); });
 sb.auth.getSession().then(({ data }) => (data.session ? begin() : gate('new'))).catch((e) => { if (!e.banned) gate('in', e.message); });

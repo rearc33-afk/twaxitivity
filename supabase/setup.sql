@@ -66,6 +66,8 @@ create table if not exists twax.calls (who uuid primary key references twax.user
 create table if not exists twax.kicks (who uuid references twax.users on delete cascade, channel bigint references twax.channels on delete cascade, until timestamptz not null, primary key (who, channel));
 create table if not exists twax.ai_use (who uuid references twax.users on delete cascade, day date not null default current_date, n int not null default 1, primary key (who, day));
 create table if not exists twax.log (id bigint generated always as identity primary key, at timestamptz not null default now(), who text not null, did text not null);
+create table if not exists twax.events (id bigint generated always as identity primary key, title text not null check (length(title) between 1 and 60), about text not null default '' check (length(about) <= 300), channel bigint not null references twax.channels on delete cascade, starts timestamptz not null, mins int not null check (mins between 5 and 720), by_who uuid not null references twax.users on delete cascade, told int not null default 0);
+create table if not exists twax.answers (event bigint references twax.events on delete cascade, who uuid references twax.users on delete cascade, going boolean not null, primary key (event, who));
 revoke all on all tables in schema twax from public, anon, authenticated;
 
 create or replace function twax.need(ok boolean, message text) returns void language plpgsql immutable set search_path = '' as $$ begin if ok is not true then raise exception '%', message using errcode = 'P0001'; end if; end $$;
@@ -113,8 +115,18 @@ create or replace function twax.state(me twax.users) returns jsonb language sql 
     'played', (select coalesce(jsonb_agg(p.game order by p.last desc), '[]') from twax.plays p where p.who = me.id),
     'calls', (select coalesce(jsonb_agg(jsonb_build_object('who', who, 'channel', channel)), '[]') from twax.calls k where seen > now() - interval '45 seconds' and (twax.rank(me.role) >= 1 or not (select h.staff_only from twax.channels h where h.id = k.channel))),
     'staffCalls', true,
+    'events', (select coalesce(jsonb_agg(jsonb_build_object('id', e.id, 'title', e.title, 'about', e.about, 'channel', e.channel, 'starts', e.starts, 'mins', e.mins, 'by', e.by_who, 'staff', h.staff_only, 'going', (select coalesce(jsonb_agg(a.who), '[]') from twax.answers a join twax.users u on u.id = a.who and not u.banned where a.event = e.id and a.going), 'mine', (select a.going from twax.answers a where a.event = e.id and a.who = me.id)) order by e.starts), '[]') from twax.events e join twax.channels h on h.id = e.channel where e.starts + e.mins * interval '1 minute' > now() and (not h.staff_only or twax.rank(me.role) >= 1)),
     'callApproval', twax.setting('call_approval') = 'on',
     'open', case when twax.rank(me.role) >= 1 then (select count(*) from twax.requests where status = 'open') end) $$;
+
+-- Posts each event's reminders in chat once: 10 minutes before, and when it starts. Any open page sets this off.
+create or replace function twax.remind() returns void language plpgsql set search_path = '' as $$
+declare e record; big bigint; i bigint; n int; begin
+  select id into big from twax.channels where kind = 'text' order by pos, id limit 1;
+  for e in select v.*, h.name as place, h.kind, h.staff_only from twax.events v join twax.channels h on h.id = v.channel where v.told < 2 and v.starts < now() + interval '10 minutes' and v.starts + v.mins * interval '1 minute' > now() for update of v skip locked loop
+    n := case when e.starts <= now() then 2 else 1 end; if n <= e.told then continue; end if; update twax.events set told = n where id = e.id; if e.staff_only then continue; end if;
+    insert into twax.messages (channel, author, body) values (case when e.kind = 'text' then e.channel else big end, e.by_who, '📅 ' || e.title || case when n = 2 then ' is starting now in ' else ' starts in ' || greatest(1, ceil(extract(epoch from e.starts - now()) / 60)) || ' min in ' end || case when e.kind = 'text' then '#' else '' end || e.place || '!') returning id into i;
+    perform twax.poke('twax:all', 'chat', jsonb_build_object('channel', case when e.kind = 'text' then e.channel else big end, 'id', i)); end loop; end $$;
 
 create or replace function twax.staff(me twax.users) returns jsonb language sql stable set search_path = '' as $$
   select jsonb_build_object(
@@ -133,12 +145,12 @@ begin perform twax.need(twax.rank(me.role) >= 2, 'Only head admins and the owner
 
 drop function if exists twax.handle(twax.users, text, jsonb);
 create or replace function twax.handle(me twax.users, action text, b jsonb) returns jsonb language plpgsql set search_path = '' as $$
-declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channels; m twax.messages; v text; w text; i bigint; ok boolean; begin
+declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channels; m twax.messages; v text; w text; i bigint; ok boolean; ev twax.events; at_time timestamptz; begin
   if b ? 'user' then select * into t from twax.users where id = (b ->> 'user')::uuid; perform twax.need(t.id is not null, 'That person is no longer here.'); end if;
   if b ? 'game' then select * into g from twax.games where id = (b ->> 'game')::uuid and not removed; perform twax.need(g.id is not null and (g.published or g.author = me.id), 'That game is no longer here.'); end if;
   if b ? 'channel' then select * into c from twax.channels where id = (b ->> 'channel')::bigint; perform twax.need(c.id is not null, 'That channel is gone.'); end if;
   case action
-  when 'state' then return twax.state(me);
+  when 'state' then perform twax.remind(); return twax.state(me);
   when 'profile' then
     v := twax.words(b, 'name', 3, 18, 'Your username'); perform twax.need(v ~ '^\w+$', 'Usernames can use letters, numbers and _ only.'); perform twax.need(not exists (select 1 from twax.users where lower(name) = lower(v) and id <> me.id), 'That username is taken.');
     perform twax.need(coalesce(b ->> 'color', '') ~ '^#[0-9a-f]{6}$', 'Pick a color.'); update twax.users set name = v, color = b ->> 'color' where id = me.id; perform twax.poke('twax:all', 'people');
@@ -160,6 +172,20 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
     perform twax.need(lvl = 3, 'Only the owner can add channels.'); v := twax.words(b, 'name', 1, 24, 'The name'); perform twax.need(not exists (select 1 from twax.channels where lower(name) = lower(v)), 'There is already a channel with that name.');
     insert into twax.channels (name, kind, about, staff_only) values (v, b ->> 'kind', left(coalesce(b ->> 'about', ''), 80), b ->> 'kind' = 'call' and coalesce((b ->> 'staff')::boolean, false)); perform twax.poke('twax:all', 'people');
   when 'channel_remove' then perform twax.need(lvl = 3, 'Only the owner can remove channels.'); perform twax.need(c.pos <> 1, 'The big chat has to stay.'); delete from twax.channels where id = c.id; perform twax.note(me.name, 'removed the channel ' || c.name); perform twax.poke('twax:all', 'people');
+
+  -- Events
+  when 'event_put' then
+    perform twax.need(lvl >= 1, 'Only admins can make events.'); perform twax.need(c.id is not null, 'Pick a chat or call.'); begin at_time := (b ->> 'starts')::timestamptz; exception when others then at_time := null; end; perform twax.need(at_time is not null, 'Pick a date and time.'); perform twax.need(at_time > now() - interval '2 minutes', 'That time has already passed.'); perform twax.need(at_time < now() + interval '1 year', 'Pick a time within the next year.'); i := coalesce((b ->> 'mins')::int, 60); perform twax.need(i between 5 and 720, 'Events can last 5 minutes to 12 hours.');
+    if b ? 'event' then
+      select * into ev from twax.events where id = (b ->> 'event')::bigint; perform twax.need(ev.id is not null, 'That event is gone.'); select * into t from twax.users where id = ev.by_who; perform twax.need(ev.by_who = me.id or twax.rank(t.role) < lvl, 'You can''t change that event.');
+      update twax.events set title = twax.words(b, 'title', 1, 60, 'The name'), about = twax.words(b, 'about', 0, 300, 'The description'), channel = c.id, told = case when starts = at_time then told else 0 end, starts = at_time, mins = i where id = ev.id;
+    else perform twax.need((select count(*) from twax.events where starts + mins * interval '1 minute' > now()) < 50, 'There are already 50 events coming up.');
+      insert into twax.events (title, about, channel, starts, mins, by_who) values (twax.words(b, 'title', 1, 60, 'The name'), twax.words(b, 'about', 0, 300, 'The description'), c.id, at_time, i, me.id) returning * into ev; insert into twax.answers values (ev.id, me.id, true); perform twax.note(me.name, 'made the event ' || ev.title); end if; perform twax.poke('twax:all', 'events');
+  when 'event_cancel' then
+    select * into ev from twax.events where id = (b ->> 'event')::bigint; perform twax.need(ev.id is not null, 'That event is gone.'); select * into t from twax.users where id = ev.by_who; perform twax.need(lvl >= 1 and (ev.by_who = me.id or twax.rank(t.role) < lvl), 'You can''t cancel that event.'); delete from twax.events where id = ev.id; perform twax.note(me.name, 'cancelled the event ' || ev.title); perform twax.poke('twax:all', 'events');
+  when 'event_answer' then
+    select e.* into ev from twax.events e join twax.channels h on h.id = e.channel where e.id = (b ->> 'event')::bigint and e.starts + e.mins * interval '1 minute' > now() and (not h.staff_only or lvl >= 1); perform twax.need(ev.id is not null, 'That event is over or was cancelled.');
+    insert into twax.answers (event, who, going) values (ev.id, me.id, (b ->> 'going')::boolean) on conflict (event, who) do update set going = excluded.going; perform twax.poke('twax:all', 'events');
 
   -- Moderation
   when 'role' then
