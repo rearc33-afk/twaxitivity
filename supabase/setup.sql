@@ -7,7 +7,7 @@ create schema if not exists twax;
 revoke all on schema twax from public, anon;
 
 create table if not exists twax.settings (key text primary key, value text not null);
-insert into twax.settings values ('owner_code', upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))), ('join_code', ''), ('call_approval', 'on'), ('ai_daily', '10') on conflict do nothing;
+insert into twax.settings values ('owner_code', upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))), ('join_code', ''), ('call_approval', 'off'), ('ai_daily', '10') on conflict do nothing;
 
 create table if not exists twax.users (
   id uuid primary key references auth.users on delete cascade,
@@ -24,6 +24,9 @@ create unique index if not exists users_name on twax.users (lower(name));
 create unique index if not exists one_owner on twax.users (role) where role = 'owner';
 
 create table if not exists twax.channels (id bigint generated always as identity primary key, name text not null unique check (length(name) between 1 and 24), kind text not null check (kind in ('text', 'call')), about text not null default '', pos int not null default 100);
+-- Update from the first version: adds admin-only calls and opens the other calls to everyone. Runs once.
+do $$ begin if not exists (select 1 from information_schema.columns where table_schema = 'twax' and table_name = 'channels' and column_name = 'staff_only') then
+  alter table twax.channels add column staff_only boolean not null default false; update twax.settings set value = 'off' where key = 'call_approval'; end if; end $$;
 insert into twax.channels (name, kind, about, pos)
   select v.* from (values ('everyone', 'text', 'The big chat. Say hi!', 1), ('games', 'text', 'Find people to play with', 2), ('creations', 'text', 'Show off games you made', 3), ('help', 'text', 'Ask anything about the site', 4), ('Hangout', 'call', '', 10), ('Game night', 'call', '', 11)) v
   where not exists (select 1 from twax.channels);
@@ -103,11 +106,12 @@ create or replace function twax.game_json(g twax.games) returns jsonb language s
 
 create or replace function twax.state(me twax.users) returns jsonb language sql stable set search_path = '' as $$
   select jsonb_build_object('me', jsonb_build_object('id', me.id, 'name', me.name, 'color', me.color, 'role', me.role, 'approved', me.approved, 'muted', me.muted_until),
-    'channels', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'kind', kind, 'about', about, 'last', (select max(m.id) from twax.messages m where m.channel = c.id)) order by pos, id), '[]') from twax.channels c),
+    'channels', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'kind', kind, 'about', about, 'staff', staff_only, 'last', (select max(m.id) from twax.messages m where m.channel = c.id)) order by pos, id), '[]') from twax.channels c where not staff_only or twax.rank(me.role) >= 1),
     'people', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'color', color, 'role', role) || case when twax.rank(me.role) >= 1 then jsonb_build_object('approved', approved, 'muted', muted_until > now()) else '{}' end), '[]') from (select * from twax.users where not banned order by twax.rank(role) desc, lower(name) limit 2000) u),
     'games', (select coalesce(jsonb_agg(twax.game_json(g) order by g.plays desc, g.at), '[]') from twax.games g where not g.removed and (g.published or g.author = me.id)),
     'played', (select coalesce(jsonb_agg(p.game order by p.last desc), '[]') from twax.plays p where p.who = me.id),
-    'calls', (select coalesce(jsonb_agg(jsonb_build_object('who', who, 'channel', channel)), '[]') from twax.calls where seen > now() - interval '45 seconds'),
+    'calls', (select coalesce(jsonb_agg(jsonb_build_object('who', who, 'channel', channel)), '[]') from twax.calls k where seen > now() - interval '45 seconds' and (twax.rank(me.role) >= 1 or not (select h.staff_only from twax.channels h where h.id = k.channel))),
+    'staffCalls', true,
     'callApproval', twax.setting('call_approval') = 'on',
     'open', case when twax.rank(me.role) >= 1 then (select count(*) from twax.requests where status = 'open') end) $$;
 
@@ -153,13 +157,14 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
     if m.author <> me.id then perform twax.note(me.name, 'deleted a message by ' || t.name); end if; perform twax.poke('twax:all', 'chat', jsonb_build_object('channel', m.channel, 'id', m.id, 'edit', true));
   when 'channel_add' then
     perform twax.need(lvl = 3, 'Only the owner can add channels.'); v := twax.words(b, 'name', 1, 24, 'The name'); perform twax.need(not exists (select 1 from twax.channels where lower(name) = lower(v)), 'There is already a channel with that name.');
-    insert into twax.channels (name, kind, about) values (v, b ->> 'kind', left(coalesce(b ->> 'about', ''), 80)); perform twax.poke('twax:all', 'people');
+    insert into twax.channels (name, kind, about, staff_only) values (v, b ->> 'kind', left(coalesce(b ->> 'about', ''), 80), b ->> 'kind' = 'call' and coalesce((b ->> 'staff')::boolean, false)); perform twax.poke('twax:all', 'people');
   when 'channel_remove' then perform twax.need(lvl = 3, 'Only the owner can remove channels.'); perform twax.need(c.pos <> 1, 'The big chat has to stay.'); delete from twax.channels where id = c.id; perform twax.note(me.name, 'removed the channel ' || c.name); perform twax.poke('twax:all', 'people');
 
   -- Moderation
   when 'role' then
     v := b ->> 'role'; perform twax.need(v in ('member', 'admin', 'head_admin'), 'Pick a status.'); perform twax.need(lvl >= 2, 'Only head admins and the owner can change someone''s status.'); perform twax.need(twax.rank(t.role) < lvl, 'You can''t change the status of head admins or the owner.');
-    perform twax.need(twax.rank(v) < lvl, 'Only the owner can make head admins.'); update twax.users set role = v, approved = approved or twax.rank(v) > 0 where id = t.id; perform twax.note(me.name, 'made ' || t.name || ' ' || case v when 'member' then 'a member' when 'admin' then 'an admin' else 'a head admin' end); perform twax.poke('twax:all', 'people');
+    perform twax.need(twax.rank(v) < lvl, 'Only the owner can make head admins.'); update twax.users set role = v, approved = approved or twax.rank(v) > 0 where id = t.id;
+    if v = 'member' and exists (select 1 from twax.calls k join twax.channels h on h.id = k.channel where k.who = t.id and h.staff_only) then perform twax.drop_from_call(t.id); end if; perform twax.note(me.name, 'made ' || t.name || ' ' || case v when 'member' then 'a member' when 'admin' then 'an admin' else 'a head admin' end); perform twax.poke('twax:all', 'people');
   when 'mute' then
     perform twax.need(lvl >= 2 and twax.rank(t.role) < lvl, 'You can''t mute that person.'); i := least(greatest(coalesce((b ->> 'minutes')::int, 10), 0), 10080); update twax.users set muted_until = case when i = 0 then null else now() + i * interval '1 minute' end where id = t.id; perform twax.note(me.name, case when i = 0 then 'unmuted ' || t.name else 'muted ' || t.name || ' for ' || i || ' minutes' end); perform twax.poke('twax:all', 'people');
   when 'ban' then perform twax.ban(me, t, twax.words(b, 'reason', 3, 300, 'The reason'));
@@ -177,7 +182,7 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
 
   -- Calls
   when 'call_join' then
-    perform twax.need(c.kind = 'call', 'That isn''t a call channel.'); perform twax.need(me.approved or twax.setting('call_approval') = 'off', 'An admin needs to approve you before you can join calls.'); perform twax.need(not exists (select 1 from twax.kicks where who = me.id and channel = c.id and until > now()), 'You were kicked from this call. Try again in a few minutes.');
+    perform twax.need(c.kind = 'call', 'That isn''t a call channel.'); perform twax.need(not c.staff_only or lvl >= 1, 'This call is for admins only.'); perform twax.need(me.approved or twax.setting('call_approval') = 'off', 'An admin needs to approve you before you can join calls.'); perform twax.need(not exists (select 1 from twax.kicks where who = me.id and channel = c.id and until > now()), 'You were kicked from this call. Try again in a few minutes.');
     delete from twax.calls where seen < now() - interval '45 seconds'; perform pg_advisory_xact_lock(770, c.id::int); perform twax.need((select count(*) from twax.calls where channel = c.id and who <> me.id) < 8, 'This call is full. It holds 8 people.');
     delete from twax.calls where who = me.id; insert into twax.calls (who, channel) values (me.id, c.id); perform twax.poke('twax:all', 'calls'); return (select jsonb_agg(who) from twax.calls where channel = c.id);
   when 'call_beat' then

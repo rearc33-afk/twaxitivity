@@ -27,16 +27,16 @@ The AI on the Create tab runs inside each player's own browser with [WebLLM](htt
 | | Member | Admin | Head admin | Owner |
 | --- | --- | --- | --- | --- |
 | Chat, play, make games, report people | yes | yes | yes | yes |
-| Kick from calls, approve people for calls, ask for a ban | | yes | yes | yes |
+| Join admin-only calls, kick from calls, ask for a ban | | yes | yes | yes |
 | Ban, mute, delete messages, remove player-made games | | | yes | yes |
 | Make people admin or member | | | yes | yes |
-| Make head admins, add channels and games by link, settings | | | | yes |
+| Make head admins, add channels, admin-only calls and games by link, settings | | | | yes |
 
 Nobody can act on someone at their own level or above.
 
 ## Good to know
 
-- **Safety.** New members can't join calls until an admin approves them, and cameras and mics start off. You can also set a join code. Both are on the Staff page.
+- **Safety.** Anyone with an account can join calls, except admin-only calls. Cameras and mics start off. On the Staff page you can set a join code, so only people you invite can make accounts, or make new members wait for approval before joining calls.
 - **Saves.** Games on the same github.io address sync by the names they save under. Add those when you add a game by link. Games made on the site sync through `Twax.save()` and `Twax.load()`.
 - **Player-made games** run in a sandbox with no network and no access to the site or anyone's login.
 - **Calls** hold 8 people and go straight between browsers, so people in a call can see each other's IP address. Some school and office networks block this. Fixing that needs a paid relay (TURN) server.
