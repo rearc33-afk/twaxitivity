@@ -13,7 +13,7 @@ Twaxitivity has its own Supabase project, set in `docs/config.js`. To use anothe
 
 ## Games that come with it
 
-`docs/play` has Car Slingers, Skyline Obby, Block Duel, Sky Strike, Corner Store, Drip Kart and Drip Defense. All but the first share `engine.js`, a small 3D engine. They run in the same sandbox as player-made games.
+`docs/play` has Car Slingers, Skyline Obby, Block Duel, Sky Strike, Corner Store, Drip Kart, Drip Defense and Cloud Machine. All but the first and last share `engine.js`, a small 3D engine. They run in the same sandbox as player-made games.
 
 ## Making games
 
@@ -90,4 +90,4 @@ Nobody can act on someone at their own level or above.
 - Supabase pauses free projects nobody uses for about a week. Open the project to wake it.
 - Lost the owner code? Run `select value from twax.settings where key = 'owner_code'` in the SQL Editor.
 
-Fonts: Bricolage Grotesque and Figtree (SIL OFL). The market uses Press Start 2P and VT323 (SIL OFL). Library: supabase-js (MIT).
+Fonts: Bricolage Grotesque and Figtree (SIL OFL). Cloud Machine uses Fredoka (SIL OFL). The market uses Press Start 2P and VT323 (SIL OFL). Library: supabase-js (MIT).

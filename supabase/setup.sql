@@ -694,7 +694,8 @@ insert into twax.games (title, about, url, image, published, pays) values
   ('Sky Strike', 'Fly a fighter jet. Shoot down enemy jets, dodge missiles, bomb anti-air guns and pick an upgrade after every wave. Pays 2 to 5 points a target and more for each wave.', 'https://rearc33-afk.github.io/twaxitivity/play/jets.html', 'img/jets.jpg', true, true),
   ('Corner Store', 'Run your own shop. Drive to the suppliers, stock your shelves, serve customers, add shelves and hire workers. Pays 10 to 40 points a day.', 'https://rearc33-afk.github.io/twaxitivity/play/store.html', 'img/store.jpg', true, true),
   ('Drip Kart', 'Kart racing with drifting, rockets and oil slicks. Three tracks, seven rivals. Pays 4 to 30 points a race.', 'https://rearc33-afk.github.io/twaxitivity/play/kart.html', 'img/kart.jpg', true, true),
-  ('Drip Defense', 'Blobs are after Drip. Build and upgrade towers beside the path and hold out for 30 waves on three maps. Pays 3 to 10 points a wave.', 'https://rearc33-afk.github.io/twaxitivity/play/defense.html', 'img/defense.jpg', true, true)
+  ('Drip Defense', 'Blobs are after Drip. Build and upgrade towers beside the path and hold out for 30 waves on three maps. Pays 3 to 10 points a wave.', 'https://rearc33-afk.github.io/twaxitivity/play/defense.html', 'img/defense.jpg', true, true),
+  ('Cloud Machine', 'A water puzzle about fractions, made by the owner of Twaxitivity. Open and close gates until the water matches the target. 12 lessons, plus a builder for your own machines. Pays 10 points a lesson and 40 for finishing them all.', 'https://rearc33-afk.github.io/twaxitivity/play/cloud.html', 'img/cloud.jpg', true, true)
   on conflict do nothing;
 
 -- New descriptions, unless the owner already wrote their own.
