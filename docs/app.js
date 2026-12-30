@@ -6,6 +6,7 @@ import { maker } from './maker.js';
 import { profilePage, marketTab, money, dailyReady, attend, forget } from './profile.js';
 import { createPage } from './create.js';
 import { shopPage, mailSettings } from './shop.js';
+import { fresh } from './fresh.js';
 import { eventsPage, waiting, banner, remind } from './events.js';
 
 const root = $('#app'), app = { me: null, channels: [], people: new Map(), games: [], played: [], calls: [], online: new Map(), msgs: new Map(), q: '' };
@@ -141,4 +142,5 @@ function youPage() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && app.me) { app.refresh().catch(() => {}); catchUp(); } });
 setInterval(() => remind(app), 15000);
 addEventListener('pagehide', () => { if (call.on) call.leave(); });
+fresh(() => call.on || playing() || $('.gate input:focus') || $('#box[open]'));
 sb.auth.getSession().then(({ data }) => (data.session ? begin() : gate('new'))).catch((e) => { if (!e.banned) gate('in', e.message); });
