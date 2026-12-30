@@ -609,6 +609,9 @@ create table if not exists twax.users (
   ban_reason text,
   created_at timestamptz not null default now()
 );
+-- A profile picture is a letter, an emoji or an uploaded picture. pic changes with every upload, so browsers know when to fetch it again.
+alter table twax.users add column if not exists emoji text check (length(emoji) between 1 and 8), add column if not exists pic int not null default 0;
+create table if not exists twax.pics (who uuid primary key references twax.users on delete cascade, data text not null check (length(data) <= 60000));
 alter table twax.users add column if not exists bio text not null default '' check (length(bio) <= 300);
 alter table market.users add column if not exists twax uuid unique references twax.users on delete set null;
 create table if not exists twax.daily (who uuid primary key references twax.users on delete cascade, last timestamptz not null, streak int not null, claims int not null default 1);
@@ -765,9 +768,9 @@ create or replace function twax.game_json(g twax.games) returns jsonb language s
   select jsonb_build_object('id', g.id, 'title', g.title, 'about', g.about, 'icon', g.icon, 'color', g.color, 'url', g.url, 'image', g.image, 'keys', g.save_keys, 'author', g.author, 'published', g.published, 'plays', g.plays, 'at', g.at, 'updated', g.updated, 'news', g.news, 'undo', g.old_html is not null) $$;
 
 create or replace function twax.state(me twax.users) returns jsonb language sql stable set search_path = '' as $$
-  select jsonb_build_object('me', jsonb_build_object('id', me.id, 'name', me.name, 'color', me.color, 'role', me.role, 'approved', me.approved, 'muted', me.muted_until, 'bio', me.bio), 'wallet', twax.wallet_json(me.id),
+  select jsonb_build_object('me', jsonb_build_object('id', me.id, 'name', me.name, 'color', me.color, 'emoji', me.emoji, 'pic', me.pic, 'role', me.role, 'approved', me.approved, 'muted', me.muted_until, 'bio', me.bio), 'wallet', twax.wallet_json(me.id),
     'channels', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'kind', kind, 'about', about, 'access', access, 'owner', owner, 'staff', access > 0, 'last', (select max(m.id) from twax.messages m where m.channel = c.id)) order by pos, id), '[]') from twax.channels c where twax.opens(me, access, owner)),
-    'people', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'color', color, 'role', role) || case when twax.rank(me.role) >= 1 then jsonb_build_object('approved', approved, 'muted', muted_until > now()) else '{}' end), '[]') from (select * from twax.users where not banned order by twax.rank(role) desc, lower(name) limit 2000) u),
+    'people', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'color', color, 'emoji', emoji, 'pic', pic, 'role', role) || case when twax.rank(me.role) >= 1 then jsonb_build_object('approved', approved, 'muted', muted_until > now()) else '{}' end), '[]') from (select * from twax.users where not banned order by twax.rank(role) desc, lower(name) limit 2000) u),
     'games', (select coalesce(jsonb_agg(twax.game_json(g) order by g.plays desc, g.at), '[]') from twax.games g where not g.removed and (g.published or g.author = me.id)),
     'played', (select coalesce(jsonb_agg(p.game order by p.last desc), '[]') from twax.plays p where p.who = me.id),
     'calls', (select coalesce(jsonb_agg(jsonb_build_object('who', who, 'channel', channel)), '[]') from twax.calls k where seen > now() - interval '45 seconds' and (select twax.opens(me, h.access, h.owner) from twax.channels h where h.id = k.channel)),
@@ -830,6 +833,13 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
   when 'profile' then
     v := twax.words(b, 'name', 3, 18, 'Your username'); perform twax.need(v ~ '^\w+$', 'Usernames can use letters, numbers and _ only.'); perform twax.need(not exists (select 1 from twax.users where lower(name) = lower(v) and id <> me.id), 'That username is taken.');
     perform twax.need(coalesce(b ->> 'color', '') ~ '^#[0-9a-f]{6}$', 'Pick a color.'); update twax.users set name = v, color = b ->> 'color', bio = case when b ? 'bio' then twax.words(b, 'bio', 0, 300, 'Your bio') else bio end where id = me.id; update market.users set username = twax.market_name(me.id, v) where twax = me.id; perform twax.poke('twax:all', 'people');
+  when 'look' then
+    perform twax.need(coalesce(b ->> 'color', '') ~ '^#[0-9a-f]{6}$', 'Pick a color.'); v := btrim(coalesce(b ->> 'emoji', '')); perform twax.need(length(v) <= 8 and v !~ '[A-Za-z<>&"]', 'Pick an emoji.'); w := b ->> 'data'; perform twax.need(w is null or (length(w) <= 60000 and w ~ '^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/]+=*$'), 'That picture is too big or can''t be used.');
+    if w is not null then insert into twax.pics values (me.id, w) on conflict (who) do update set data = excluded.data; elsif not coalesce((b ->> 'keep')::boolean, false) then delete from twax.pics where who = me.id; end if;
+    update twax.users set color = b ->> 'color', emoji = nullif(v, ''), pic = case when w is not null then greatest(pic + 1, extract(epoch from now())::int) when exists (select 1 from twax.pics where who = me.id) then pic else 0 end where id = me.id; perform twax.poke('twax:all', 'people');
+  when 'pics' then perform twax.need(jsonb_typeof(b -> 'ids') = 'array' and jsonb_array_length(b -> 'ids') <= 40, 'Too many pictures at once.'); return (select coalesce(jsonb_object_agg(p.who, p.data), '{}') from twax.pics p join twax.users u on u.id = p.who and not u.banned where p.who::text in (select jsonb_array_elements_text(b -> 'ids')));
+  when 'look_clear' then
+    perform twax.need(t.id is not null and lvl >= 2 and twax.rank(t.role) < lvl, 'You can''t do that.'); delete from twax.pics where who = t.id; update twax.users set pic = 0, emoji = null where id = t.id; perform twax.note(me.name, 'removed the picture of ' || t.name); perform twax.poke('twax:all', 'people');
   when 'delete_me' then perform twax.need(me.role <> 'owner', 'The owner account can''t be deleted here.'); perform twax.drop_from_call(me.id); update market.users set frozen = true, username = 'left_' || id where twax = me.id; delete from market.sessions where user_id in (select id from market.users where twax = me.id); delete from auth.users where id = me.id; perform twax.poke('twax:all', 'people');
 
   -- Profiles and money

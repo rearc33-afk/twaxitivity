@@ -31,4 +31,10 @@ export const plural = (n, w) => `${Number(n).toLocaleString('en-US')} ${w}${n ==
 export const ROLES = { owner: 'Owner', head_admin: 'Head admin', admin: 'Admin', member: 'Member' }, rank = (r) => ({ owner: 3, head_admin: 2, admin: 1 }[r] || 0);
 export const ACCESS = ['Everyone', 'Admins and up', 'Head admins and up'];
 export const COLORS = ['#2f6bff', '#ff5a36', '#12a071', '#b548e0', '#e0a100', '#e23d74', '#0e9fc4', '#5c6675'];
-export const face = (p, cls = '') => h('span', { class: 'face ' + cls, style: `background:${p?.color || '#5c6675'}`, 'aria-hidden': 'true' }, (p?.name || '?')[0].toUpperCase());
+// How everyone looks now, by id. Uploaded pictures are fetched in small batches the first time they are needed.
+export const looks = new Map(); const pics = new Map(), want = new Map(); let picT;
+export function picture(q, el) {
+  const put = (e, d) => e.replaceChildren(h('img', { src: d, alt: '' })), key = q.id + ':' + q.pic; if (pics.has(key)) return put(el, pics.get(key)); const w = want.get(key) || { id: q.id, els: [] }; w.els.push(el); want.set(key, w); clearTimeout(picT);
+  picT = setTimeout(async () => { const all = [...want]; want.clear(); for (let i = 0; i < all.length; i += 40) { const part = all.slice(i, i + 40); try { const r = await api('pics', { ids: part.map(([, x]) => x.id) }); for (const [k, x] of part) if (r[x.id]) { pics.set(k, r[x.id]); for (const e of x.els) put(e, r[x.id]); } } catch { /* the letter stays */ } } }, 30);
+}
+export const face = (p, cls = '') => { const q = looks.get(p?.author || p?.id) || p, el = h('span', { class: 'face ' + cls, style: `background:${q?.color || '#5c6675'}`, 'aria-hidden': 'true' }, q?.emoji || (q?.name || '?')[0].toUpperCase()); if (q?.pic) picture(q, el); return el; };

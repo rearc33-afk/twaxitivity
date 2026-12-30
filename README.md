@@ -43,6 +43,8 @@ Pixel Market is built in as its own tab (`docs/market`), and everyone's Twax acc
 
 The owner adds companies and settles transfers under **Run market**, which also checks that all the money adds up. It is all pretend money.
 
+Profile pictures are a letter, an emoji or an uploaded picture. Uploads are cropped and shrunk to 192 pixels in the browser, which also removes details such as where a photo was taken. Head admins and the owner can remove one from a person's card.
+
 Everyone has a page with their bio, money, shares, stats and the games they made. Anyone logged in can see it. It never shows emails.
 
 The separate Pixel Market site keeps its own database. Nothing was moved from it.
