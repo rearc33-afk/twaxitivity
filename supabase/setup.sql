@@ -627,6 +627,7 @@ insert into twax.channels (name, kind, about, pos)
 
 -- Purchases are posted here. Only admins and up can see it.
 insert into twax.channels (name, kind, about, pos, access) select 'admins', 'text', 'Staff only. Shop purchases show up here.', 5, 1 where not exists (select 1 from twax.settings where key = 'admin_chat') on conflict (name) do nothing;
+update twax.channels set access = 1 where name = 'admins' and access = 0 and not exists (select 1 from twax.settings where key = 'admin_chat'); -- Never post purchases in an open chat.
 insert into twax.settings select 'admin_chat', id::text from twax.channels where name = 'admins' on conflict do nothing;
 
 create table if not exists twax.messages (id bigint generated always as identity primary key, channel bigint not null references twax.channels on delete cascade, author uuid not null references twax.users on delete cascade, body text not null check (length(body) <= 1000), at timestamptz not null default now(), deleted boolean not null default false);
