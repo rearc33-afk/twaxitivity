@@ -13,14 +13,14 @@ Twaxitivity has its own Supabase project, set in `docs/config.js`. To use anothe
 
 ## Games that come with it
 
-`docs/play` has Car Slingers, Skyline Obby, Block Duel, Sky Strike, Corner Store, Drip Kart, Drip Defense and Cloud Machine. All but the first and last share `engine.js`, a small 3D engine. They run in the same sandbox as player-made games.
+`docs/play` has Car Slingers, Skyline Obby, Block Duel, Sky Strike, Corner Store, Drip Kart, Drip Defense, Paint Panic, Bomb Tag, Disaster Island, Drip Golf, Deep Catch and Cloud Machine. All but the first and last share `engine.js`, a small 3D engine. They run in the same sandbox as player-made games. `party.js` is the shared multiplayer for Paint Panic, Bomb Tag and Disaster Island: one player's browser is the host, and another takes over if they leave or hide the tab.
 
 ## Making games
 
-**Studio** (Create tab) is a 3D editor. Type an idea, copy the message it writes, paste it into ChatGPT or another AI, and paste the answer back. The AI sends a map (JSON) and a script. Studio turns the map into parts you can move, resize, turn, color and add to, and Play tests the game. The next message to the AI includes your own changes.
+**With an AI** (Create tab). Type an idea, copy the message the page writes, paste it into ChatGPT or another AI, and paste the answer back. The game plays right on the page. To change it, say what you want and do the same again: the message then includes the game so far.
 
-- `docs/play/studio.html` is the editor and `docs/play/studio.js` runs the games. Both use `engine.js`. `docs/studio.js` opens the editor and saves.
-- A game is saved as its map and script, and runs in the same sandbox as other player-made games. Multiplayer is built in.
+- `docs/make.js` writes the messages, reads the answers and publishes. There are two kinds of games: a 3D world (a map and a script, run by `docs/play/studio.js` with multiplayer built in) and one web page for anything else.
+- Both are saved with the game and run in the same sandbox as other player-made games.
 - Drafts and updates are free. Publishing costs 500 points once. Change the price on the Staff page.
 
 **By link.** The Create tab also explains how to make a Node.js game with ChatGPT, put it on GitHub and run it on Render. Paste the Render link and the database checks it:
