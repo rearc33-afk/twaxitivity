@@ -703,7 +703,8 @@ insert into twax.games (title, about, url, image, published, pays) values
   ('Bomb Tag', 'Someone has a bomb. Tag another player to get rid of it before it goes off. Last one standing wins. Play with friends, and bots fill in. Pays 3 points a blast you survive and 20 for winning.', 'https://rearc33-afk.github.io/twaxitivity/play/bomb.html', 'img/bomb.jpg', true, true),
   ('Disaster Island', 'Floods, meteors, tornadoes, earthquakes and more. Work out where to go and survive 45 seconds together on three islands. Pays 12 to 20 points when you survive.', 'https://rearc33-afk.github.io/twaxitivity/play/disaster.html', 'img/disaster.jpg', true, true),
   ('Drip Golf', 'Twelve holes of mini golf with windmills, portals, ice and bumpers. Pays 4 to 20 points a hole and 25 for finishing.', 'https://rearc33-afk.github.io/twaxitivity/play/golf.html', 'img/golf.jpg', true, true),
-  ('Deep Catch', 'A fishing game with 25 kinds of fish in five places. Sell your catch, buy better gear and work your way down to The Deep. Pays 8 to 28 points for each new fish.', 'https://rearc33-afk.github.io/twaxitivity/play/fish.html', 'img/fish.jpg', true, true)
+  ('Deep Catch', 'A fishing game with 25 kinds of fish in five places. Sell your catch, buy better gear and work your way down to The Deep. Pays 8 to 28 points for each new fish.', 'https://rearc33-afk.github.io/twaxitivity/play/fish.html', 'img/fish.jpg', true, true),
+  ('Space Suspects', 'Someone on this space station is an impostor. Make a lobby, share the code with 4 to 10 friends, do your tasks, call meetings and vote out whoever did it. Real players only. Pays 3 points a task and 25 for winning.', 'https://rearc33-afk.github.io/twaxitivity/play/suspects.html', 'img/suspects.jpg', true, true)
   on conflict do nothing;
 
 -- New descriptions, unless the owner already wrote their own.
