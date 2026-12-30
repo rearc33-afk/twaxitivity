@@ -20,7 +20,7 @@ export async function api(action, body = {}) {
 let tt; export function toast(msg) { const t = $('#toast'); t.textContent = msg; try { t.hidePopover(); } catch { /* not open */ } t.showPopover?.(); clearTimeout(tt); tt = setTimeout(() => { try { t.hidePopover(); } catch { /* closed */ } }, 4500); }
 // Runs work, shows any problem as a toast, and blocks double clicks on the button.
 export const act = (fn) => async (e) => { const b = e?.currentTarget; if (b?.disabled) return; if (b && 'disabled' in b) b.disabled = true; try { return await fn(e); } catch (x) { toast(x.message); } finally { if (b && 'disabled' in b) b.disabled = false; } };
-export function box(...kids) { const d = $('#box'); d.replaceChildren(h('button', { class: 'x', 'aria-label': 'Close', onclick: () => d.close() }, icon('x')), ...kids.flat().filter(Boolean)); if (!d.open) d.showModal(); return d; }
+export function box(...kids) { const d = $('#box'); d.className = ''; d.replaceChildren(h('button', { class: 'x', 'aria-label': 'Close', onclick: () => d.close() }, icon('x')), ...kids.flat().filter(Boolean)); if (!d.open) d.showModal(); return d; }
 export const shut = () => $('#box').close();
 export function form(title, fields, go, fn, note) {
   const err = h('p', { class: 'err', role: 'alert' }), f = h('form', { onsubmit: async (e) => { e.preventDefault(); const b = $('.go', f); b.disabled = true; err.textContent = ''; try { await fn(Object.fromEntries(new FormData(f))); shut(); } catch (x) { err.textContent = x.message; } finally { b.disabled = false; } } }, h('h2', {}, title), note && h('p', { class: 'dim' }, note), fields.map(field), err, h('button', { class: 'btn go' }, go)); box(f); $('input,textarea,select', f)?.focus();

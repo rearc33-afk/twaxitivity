@@ -23,12 +23,41 @@ export function shopPage(app) {
   }; el.reload = load; load(); return el;
 }
 
-// Owner settings for purchase emails, shown on the Staff page.
+// Email settings, shown to the owner on the Staff page. A small script in the owner's Google account sends the emails.
 const said = h('div', { class: 'dim', role: 'status' }); // Kept outside, so a redraw of the page doesn't wipe the test's result.
+const script = (secret) => `// Sends Twaxitivity's emails from this Gmail account. Keep it private: the secret lets it be used.
+const SECRET = '${secret}';
+
+function doPost(e) {
+  try {
+    const m = JSON.parse(e.postData.contents);
+    if (m.secret !== SECRET) return say({ ok: false, error: 'The secret is wrong. Copy the script again from the Staff page.' });
+    if (MailApp.getRemainingDailyQuota() < 1) return say({ ok: false, error: 'Gmail has no emails left for today.' });
+    MailApp.sendEmail({ to: m.to, subject: m.subject, body: m.text, name: 'Twaxitivity' });
+    return say({ ok: true });
+  } catch (err) {
+    return say({ ok: false, error: String(err) });
+  }
+}
+
+function say(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+`;
+function gmailSteps(s, again) {
+  const code = h('textarea', { class: 'code', rows: 5, readonly: true, 'aria-label': 'Script' }, script(s.gmail_secret)), out = (t, u) => h('a', { href: u, target: '_blank', rel: 'noopener noreferrer' }, t), link = h('input', { type: 'url', 'aria-label': 'Web app URL', placeholder: 'https://script.google.com/macros/s/.../exec', autocomplete: 'off' }), err = h('p', { class: 'err', role: 'alert' });
+  box(h('h2', {}, 'Set up Gmail'), h('ol', { class: 'steps2' },
+    h('li', {}, 'Log in to the Gmail account that should send the emails. Make a new one for Twaxitivity, because members will see its address. School accounts usually block this.'),
+    h('li', {}, 'Open ', out('script.google.com/create', 'https://script.google.com/create'), ', delete the code that is there, and paste this script.', code, h('button', { class: 'btn small', onclick: act(async () => { try { await navigator.clipboard.writeText(code.value); toast('Script copied.'); } catch { code.select(); toast('Press Cmd+C to copy it.'); } }) }, 'Copy script')),
+    h('li', {}, 'Press Deploy, then New deployment. Click the gear, choose Web app, set Execute as to Me and Who has access to Anyone, and press Deploy.'),
+    h('li', {}, 'Press Authorize access and pick the same account. Google warns that it has not checked the app, because you just made it. Press Advanced, then Go to Untitled project, then Allow.'),
+    h('li', {}, 'Copy the Web app URL and paste it here.', link)), err, h('div', { class: 'row' }, h('button', { class: 'btn go', onclick: act(async () => { err.textContent = ''; const v = link.value.trim(); if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]{20,200}\/exec$/.test(v)) { err.textContent = 'That is not the Web app URL. It starts with https://script.google.com/macros/s/ and ends with /exec.'; return; } await api('setting', { key: 'gmail_url', value: v }); shut(); toast('Gmail is connected. Send a test to check it.'); await again(); }) }, 'Connect Gmail'))).classList.add('wide');
+}
 export function mailSettings(app, s, again) {
-  const on = s.resend_key === 'set', save = (key, el) => act(async () => { await api('setting', { key, value: el.value.trim() }); toast('Saved.'); await again(); }), out = (t, u) => h('a', { href: u, target: '_blank', rel: 'noopener noreferrer' }, t), item = (t, d, ...k) => h('div', { class: 'item' }, h('div', { class: 'grow' }, h('b', {}, t), d), k);
-  const input = (key, label, o) => { const e = h('input', { class: 'short', 'aria-label': label, ...o }); e.addEventListener('change', save(key, e)); return e; };
-  const test = act(async () => { said.textContent = 'Sending...'; try { const t = await api('email_test'); for (let i = 0; i < 10; i++) { await new Promise((z) => setTimeout(z, 1200)); const r = await api('email_state', { id: t.id }); if (r.state === 'sent') { said.textContent = 'Sent. Check your inbox, and spam too.'; return; } if (r.state === 'failed') { said.textContent = "It didn't send: " + (r.why || 'no reason given'); return; } } said.textContent = 'No answer yet. Try again in a minute.'; } catch (e) { said.textContent = e.message; } });
-  return [item('Send emails', [h('div', { class: 'dim' }, 'Make a free account at ', out('resend.com', 'https://resend.com/'), ' with the email that should get them, create an API key and paste it here. That sends emails to you. To email everyone about Twexts and 3rds, add a website domain you own in Resend, then fill in Send from.'), on && h('div', { class: app.emailsAll ? 'good' : 'dim' }, app.emailsAll ? 'On for everyone.' : 'On for you only. Fill in Send from to email everyone.'), said], input('resend_key', 'Email API key', { type: 'password', placeholder: on ? 'Saved' : 'Paste your key', autocomplete: 'off' }), on && h('button', { class: 'btn small', onclick: test }, 'Send a test'), on && h('button', { class: 'btn small', onclick: act(async () => { await api('setting', { key: 'resend_key', value: '' }); await again(); }) }, 'Turn off')),
-    item('Send from', h('div', { class: 'dim' }, 'An address on your own domain in Resend, like hello@your-site.com. Leave this empty if you don\'t have a domain.'), input('mail_from', 'Send from', { type: 'email', value: s.mail_from, placeholder: 'Sender email' })), item('Your purchase emails go to', h('div', { class: 'dim' }, 'Leave empty to use the email you log in with.'), input('buy_email', 'Email for purchases', { type: 'email', value: s.buy_email, placeholder: 'Your login email' }))];
+  const gmail = !!s.gmail_url, resend = s.resend_key === 'set', on = gmail || resend, save = (key, el) => act(async () => { await api('setting', { key, value: el.value.trim() }); toast('Saved.'); await again(); }), out = (t, u) => h('a', { href: u, target: '_blank', rel: 'noopener noreferrer' }, t), item = (t, d, ...k) => h('div', { class: 'item' }, h('div', { class: 'grow' }, h('b', {}, t), d), k);
+  const input = (key, label, o) => { const e = h('input', { class: 'short', 'aria-label': label, ...o }); e.addEventListener('change', save(key, e)); return e; }, off = (key) => h('button', { class: 'btn small', onclick: act(async () => { await api('setting', { key, value: '' }); await again(); }) }, 'Turn off');
+  const test = act(async () => { said.textContent = 'Sending...'; try { const t = await api('email_test'); for (let i = 0; i < 25; i++) { await new Promise((z) => setTimeout(z, 1200)); const r = await api('email_state', { id: t.id }); if (r.state === 'sent') { said.textContent = 'Sent. Check your inbox, and spam too.'; return; } if (r.state === 'failed') { said.textContent = "It didn't send: " + (/<html/i.test(r.why) ? 'Google asked for a login. In the deployment, set Who has access to Anyone.' : r.why.match(/"error":"([^"]*)"/)?.[1] || r.why || 'no reason given'); return; } } said.textContent = 'No answer yet. Try again in a minute.'; } catch (e) { said.textContent = e.message; } });
+  return [item('Send emails from Gmail', [h('div', { class: 'dim' }, 'Emails members about Twexts and 3rds, and you about purchases. Free, up to 100 a day.'), on && h('div', { class: app.emailsAll ? 'good' : 'dim' }, app.emailsAll ? 'On for everyone.' : 'On for you only.'), said], h('button', { class: 'btn small' + (gmail ? '' : ' go'), onclick: () => gmailSteps(s, again) }, gmail ? 'Set up again' : 'Set up'), on && h('button', { class: 'btn small', onclick: test }, 'Send a test'), gmail && off('gmail_url')),
+    item('Your purchase emails go to', h('div', { class: 'dim' }, 'Leave empty to use the email you log in with.'), input('buy_email', 'Email for purchases', { type: 'email', value: s.buy_email, placeholder: 'Your login email' })),
+    h('details', { open: resend || null }, h('summary', {}, 'Use Resend instead, if you own a website domain'), h('div', { class: 'list' }, item('Resend key', h('div', { class: 'dim' }, 'From ', out('resend.com', 'https://resend.com/'), '. Without your own domain it only reaches you. Gmail is used first if both are set.'), input('resend_key', 'Email API key', { type: 'password', placeholder: resend ? 'Saved' : 'Paste your key', autocomplete: 'off' }), resend && off('resend_key')), item('Send from', h('div', { class: 'dim' }, 'An address on your domain, like hello@your-site.com.'), input('mail_from', 'Send from', { type: 'email', value: s.mail_from, placeholder: 'Sender email' }))))];
 }

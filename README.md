@@ -32,9 +32,11 @@ A point is $1 of market cash. The owner adds and deletes items. Each purchase is
 
 ## Emails
 
-Twaxitivity can email you about purchases, and members about new Twexts and 3rds that are about to run out. Paste an API key on the **Staff** page and press **Send a test**. The key is kept in the database and never shown again. Don't put it in this repository.
+Twaxitivity can email you about purchases, and members about new Twexts and 3rds that are about to run out. Press **Set up** on the **Staff** page and follow the steps.
 
-It uses [Resend](https://resend.com). A free account reaches only the address you signed up with. To email members too, add a domain you own in Resend and put an address on it under **Send from**.
+They put a small script in a Gmail account, using Google Apps Script. The database asks the script to send each email, with a secret that only the owner and the script know. The secret is in the script you copy, so don't share it or put it in this repository. Gmail allows 100 emails a day; members get at most 80 of them, so purchase emails have room. Members can see the Gmail address, so use one made for Twaxitivity. After changing the script, deploy it as a new version.
+
+If you own a domain, [Resend](https://resend.com) works too: paste a key and a **Send from** address.
 
 Members are only emailed while they are off the site, at most once every 30 minutes about the same person. The email never includes the message. They can turn it off in their settings or with the link in every email. `pg_cron` in Supabase sends the 3rds emails on time; `setup.sql` turns it on.
 
