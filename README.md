@@ -13,7 +13,7 @@ Twaxitivity has its own Supabase project, set in `docs/config.js`. To use anothe
 
 ## Games that come with it
 
-`docs/play` has Car Slingers, Skyline Obby, Block Duel and Sky Strike. The last three share `engine.js`, a small 3D engine. They run in the same sandbox as player-made games.
+`docs/play` has Car Slingers, Skyline Obby, Block Duel, Sky Strike, Corner Store, Drip Kart and Drip Defense. All but the first share `engine.js`, a small 3D engine. They run in the same sandbox as player-made games.
 
 ## Making games
 
