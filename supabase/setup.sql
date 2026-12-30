@@ -688,6 +688,8 @@ insert into twax.games (title, about, url, image, save_keys, published) values
 
 -- Games that come with Twaxitivity. They live in docs/play and pay points.
 alter table twax.games add column if not exists pays boolean not null default false;
+-- Whether the maker already paid to publish. Games that were out before this count as paid.
+do $$ begin if not exists (select 1 from information_schema.columns where table_schema = 'twax' and table_name = 'games' and column_name = 'paid') then alter table twax.games add column paid boolean not null default false; update twax.games set paid = true where published; end if; end $$;
 insert into twax.games (title, about, url, image, published, pays) values
   ('Car Slingers', 'Pick a car in the lobby, walk through the gate and throw it at people. Drive some, go back in time with another, and watch out for car rain. Pays 2 points a hit.', 'https://rearc33-afk.github.io/twaxitivity/play/cars.html', 'img/cars.jpg', true, true),
   ('Skyline Obby', '75 stages across five worlds: 25 easy, 25 medium and 25 hard, with 25 kinds of obstacles. Your stage is saved. Pays 5, 10 or 20 points a stage and 100 for finishing.', 'https://rearc33-afk.github.io/twaxitivity/play/obby.html', 'img/obby.jpg', true, true),
@@ -810,7 +812,7 @@ declare n text := twax.words(body, 'name', 3, 18, 'Your username'); code text :=
   perform twax.poke('twax:all', 'people'); end $$;
 
 create or replace function twax.game_json(g twax.games) returns jsonb language sql stable set search_path = '' as $$
-  select jsonb_build_object('id', g.id, 'title', g.title, 'about', g.about, 'icon', g.icon, 'color', g.color, 'url', g.url, 'image', g.image, 'keys', g.save_keys, 'author', g.author, 'published', g.published, 'plays', g.plays, 'at', g.at, 'updated', g.updated, 'news', g.news, 'pays', g.pays, 'undo', g.old_html is not null) $$;
+  select jsonb_build_object('id', g.id, 'title', g.title, 'about', g.about, 'icon', g.icon, 'color', g.color, 'url', g.url, 'image', g.image, 'keys', g.save_keys, 'author', g.author, 'published', g.published, 'plays', g.plays, 'at', g.at, 'updated', g.updated, 'news', g.news, 'pays', g.pays, 'paid', g.paid, 'studio', coalesce(g.html like '<!--TWAX STUDIO-->%', false), 'undo', g.old_html is not null) $$;
 
 create or replace function twax.state(me twax.users) returns jsonb language sql stable set search_path = '' as $$
   select jsonb_build_object('me', jsonb_build_object('id', me.id, 'name', me.name, 'color', me.color, 'emoji', me.emoji, 'pic', me.pic, 'mailDm', me.mail_dm, 'mailThirds', me.mail_thirds, 'role', me.role, 'approved', me.approved, 'muted', me.muted_until, 'bio', me.bio), 'wallet', twax.wallet_json(me.id),
@@ -1026,10 +1028,11 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
   when 'save' then
     perform twax.need(octet_length((b -> 'data')::text) <= 262144, 'That save is too big to sync.'); perform twax.need(jsonb_typeof(b -> 'data') is not null, 'Nothing to save.'); insert into twax.saves (who, game, data) values (me.id, g.id, b -> 'data') on conflict (who, game) do update set data = excluded.data, at = now(); return (select jsonb_build_object('ok', true, 'at', at) from twax.saves where who = me.id and game = g.id);
   when 'game_put' then -- Create or update a game you made.
-    perform twax.need(g.id is not null or lvl = 3, 'Add your game by its link on the Create page.');
+    perform twax.need(g.id is not null or lvl = 3 or b ->> 'html' like '<!--TWAX STUDIO-->%', 'Make your game in Studio, or add it by its link.');
     if g.id is null then perform twax.need((select count(*) from twax.games where author = me.id and not removed) < 30, 'You can have 30 games. Delete one first.'); else perform twax.need(g.author = me.id and g.html is not null, 'That isn''t your game.'); end if; v := b ->> 'html'; perform twax.need(length(coalesce(v, '')) between 20 and 600000, 'The game is empty or too big.');
+    ok := coalesce((b ->> 'publish')::boolean, false) and not coalesce(g.paid, false) and v like '<!--TWAX STUDIO-->%'; if ok then perform twax.spend(me.id, twax.setting('game_cost')::bigint, 'Published a game'); end if; -- Drafts and updates are free.
     if g.id is null then insert into twax.games (title, about, icon, color, html, author, published) values (twax.words(b, 'title', 1, 40, 'The name'), twax.words(b, 'about', 0, 500, 'The description'), coalesce(nullif(left(b ->> 'icon', 8), ''), '🎮'), coalesce(b ->> 'color', '#2f6bff'), v, me.id, coalesce((b ->> 'publish')::boolean, false)) returning * into g;
-    else update twax.games set title = twax.words(b, 'title', 1, 40, 'The name'), about = twax.words(b, 'about', 0, 500, 'The description'), icon = coalesce(nullif(left(b ->> 'icon', 8), ''), '🎮'), color = coalesce(b ->> 'color', color), old_html = case when html <> v then html else old_html end, html = v, updated = case when published then now() else updated end, news = case when published then nullif(twax.words(b, 'news', 0, 200, 'What''s new'), '') else news end, published = coalesce((b ->> 'publish')::boolean, published) where id = g.id returning * into g; end if;
+    else update twax.games set title = twax.words(b, 'title', 1, 40, 'The name'), about = twax.words(b, 'about', 0, 500, 'The description'), icon = coalesce(nullif(left(b ->> 'icon', 8), ''), '🎮'), color = coalesce(b ->> 'color', color), old_html = case when html <> v then html else old_html end, html = v, updated = case when published then now() else updated end, news = case when published then nullif(twax.words(b, 'news', 0, 200, 'What''s new'), '') else news end, published = coalesce((b ->> 'publish')::boolean, published) where id = g.id returning * into g; end if; if ok then update twax.games set paid = true where id = g.id returning * into g; end if;
     perform twax.poke('twax:all', 'games'); return twax.game_json(g);
   when 'game_undo' then perform twax.need(g.author = me.id and g.old_html is not null, 'There is nothing to undo.'); update twax.games set html = old_html, old_html = html, updated = now(), news = null where id = g.id returning * into g; perform twax.poke('twax:all', 'games'); return twax.game_json(g);
   when 'game_edit' then -- Changes the page of a game added by link. Only the site owner can change where it points.

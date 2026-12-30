@@ -17,7 +17,13 @@ Twaxitivity has its own Supabase project, set in `docs/config.js`. To use anothe
 
 ## Making games
 
-The Create tab explains how to make a Node.js game with ChatGPT, put it on GitHub and run it on Render. Paste the Render link and the database checks it:
+**Studio** (Create tab) is a 3D editor. Type an idea, copy the message it writes, paste it into ChatGPT or another AI, and paste the answer back. The AI sends a map (JSON) and a script. Studio turns the map into parts you can move, resize, turn, color and add to, and Play tests the game. The next message to the AI includes your own changes.
+
+- `docs/play/studio.html` is the editor and `docs/play/studio.js` runs the games. Both use `engine.js`. `docs/studio.js` opens the editor and saves.
+- A game is saved as its map and script, and runs in the same sandbox as other player-made games. Multiplayer is built in.
+- Drafts and updates are free. Publishing costs 500 points once. Change the price on the Staff page.
+
+**By link.** The Create tab also explains how to make a Node.js game with ChatGPT, put it on GitHub and run it on Render. Paste the Render link and the database checks it:
 
 1. The page opens, is a game, and can be shown inside another site.
 2. Two players can connect to its Socket.IO server at the same time.
