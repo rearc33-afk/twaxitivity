@@ -13,9 +13,26 @@ Twaxitivity has its own Supabase project, set in `docs/config.js`. To use anothe
 
 ## Making games
 
-The Create tab writes a request for ChatGPT and imports its answer: `index.html`, plus a `server.js` for online games.
+The Create tab explains how to make a Node.js game with ChatGPT, put it on GitHub and run it on Render. Paste the Render link and the database checks it:
 
-There is no real Node.js server. `docs/node.js` gives `server.js` the parts of Node.js that games use (Express routes, Socket.IO, ws, in-memory files) and runs it in the browser of the player who has been there longest. If they leave, it starts again on someone else's, so what it kept in memory is lost. Player progress belongs in `Twax.save()`. `games/` has examples.
+1. The page opens, is a game, and can be shown inside another site.
+2. Two players can connect to its Socket.IO server at the same time.
+
+If both pass, 500 points are charged and the game goes live. A failed check is free. The checks only visit `*.onrender.com`. They can't tell whether a game is fun or suitable, so look at new ones. Change the price on the Staff page.
+
+Games made on the site before this still work, and their makers can still update them. Their server runs in a player's browser (`docs/node.js`).
+
+## Shop
+
+A point is $1 of market cash. The owner adds and deletes items. Each purchase is saved as an order, posted in the staff-only **admins** chat, and emailed to the owner. Staff mark orders done; the owner can refund them.
+
+Email needs a free [Resend](https://resend.com) account, made with the address that should get the emails. Create an API key and paste it on the **Staff** page, then press **Send a test**. The key is kept in the database and never shown again. Don't put it in this repository.
+
+## Chats, calls and private messages
+
+Anyone can make 3 chats or calls of their own, and admins 10. Whoever made one chooses who can open it: everyone, admins and up, or head admins and up. The site owner can change or open any of them.
+
+Private messages are between two people, and either can block the other. Staff can't read them on the site, but they are not encrypted: whoever runs the Supabase project could look in the database.
 
 ## Money and profiles
 
@@ -39,19 +56,20 @@ Admins, head admins and the owner can schedule an event in any chat or call. Peo
 | | Member | Admin | Head admin | Owner |
 | --- | --- | --- | --- | --- |
 | Chat, play, make games, report people | yes | yes | yes | yes |
-| Create events, join admin-only calls, kick from calls, ask for a ban | | yes | yes | yes |
+| Make their own chats and calls, buy things, send private messages | yes | yes | yes | yes |
+| Create events, open admin chats and calls, see orders, kick from calls, ask for a ban | | yes | yes | yes |
 | Ban, mute, delete messages, remove player-made games | | | yes | yes |
 | Make people admin or member | | | yes | yes |
-| Make head admins, add channels, admin-only calls and games by link, settings | | | | yes |
+| Make head admins, run the shop, change any chat or call, add games by link, settings | | | | yes |
 
 Nobody can act on someone at their own level or above.
 
 ## Good to know
 
-- **Safety.** Anyone with an account can join calls, except admin-only calls. Cameras and mics start off. On the Staff page you can set a join code, so only people you invite can make accounts, or make new members wait for approval before joining calls.
+- **Safety.** Anyone with an account can join calls, except limited ones. Cameras and mics start off. On the Staff page you can set a join code, so only people you invite can make accounts, or make new members wait for approval before joining calls.
 - **Saves.** Games on the same github.io address sync by the names they save under. Add those when you add a game by link. Games made on the site sync through `Twax.save()` and `Twax.load()`.
 - **Updating games.** Open a game you made and press **Update game**. Players keep their progress, and you can undo the last update. For a game added by link, change its code where it is hosted; **Update game** changes its page here.
-- **Player-made games** run in a sandbox with no network and no access to the site or anyone's login. For online play they call `Twax.join()` and `Twax.send()`, and the site carries the messages (`docs/gamenet.js`). Up to 20 people share a server; extra players go to the next one. As with calls, players' browsers can see each other's IP address.
+- **Games made on the site** run in a sandbox with no network and no access to the site or anyone's login. For online play they call `Twax.join()` and `Twax.send()`, and the site carries the messages (`docs/gamenet.js`). Up to 20 people share a server; extra players go to the next one. As with calls, players' browsers can see each other's IP address.
 - **Calls** hold 8 people and go straight between browsers, so people in a call can see each other's IP address. Some school and office networks block this. Fixing that needs a paid relay (TURN) server.
 - **Your own GitHub Pages games** share the site's address, so they could read a player's login. Only host games there that you trust.
 - Supabase pauses free projects nobody uses for about a week. Open the project to wake it.
