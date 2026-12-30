@@ -11,6 +11,10 @@ Twaxitivity has its own Supabase project, set in `docs/config.js`. To use anothe
 3. **Website.** In this repository, open **Settings > Pages > Deploy from a branch**, pick `main` and `/docs`, then **Save**. Name the repository `twaxitivity` and keep it on the same GitHub account as the games: that shared address is what lets their saves sync.
 4. **Become the owner.** Create your account on the site with the owner code in the Code box. Do this before sharing the link. The code works once.
 
+## Games that come with it
+
+`docs/play` has Car Slingers, Skyline Obby, Block Duel and Sky Strike. The last three share `engine.js`, a small 3D engine. They run in the same sandbox as player-made games.
+
 ## Making games
 
 The Create tab explains how to make a Node.js game with ChatGPT, put it on GitHub and run it on Render. Paste the Render link and the database checks it:
@@ -26,19 +30,27 @@ Games made on the site before this still work, and their makers can still update
 
 A point is $1 of market cash. The owner adds and deletes items. Each purchase is saved as an order, posted in the staff-only **admins** chat, and emailed to the owner. Staff mark orders done; the owner can refund them.
 
-Email needs a free [Resend](https://resend.com) account, made with the address that should get the emails. Create an API key and paste it on the **Staff** page, then press **Send a test**. The key is kept in the database and never shown again. Don't put it in this repository.
+## Emails
 
-## Chats, calls and private messages
+Twaxitivity can email you about purchases, and members about new Twexts and 3rds that are about to run out. Paste an API key on the **Staff** page and press **Send a test**. The key is kept in the database and never shown again. Don't put it in this repository.
+
+- **[Brevo](https://www.brevo.com):** free for 300 emails a day. Confirm a sender address there and it can email everyone.
+- **[Resend](https://resend.com):** only reaches the address you signed up with, unless you own a domain.
+
+Members are only emailed while they are off the site, at most once every 30 minutes about the same person. The email never includes the message. They can turn it off in their settings or with the link in every email. `pg_cron` in Supabase sends the 3rds emails on time; `setup.sql` turns it on.
+
+## Chats, calls and Twexts
 
 Anyone can make 3 chats or calls of their own, and admins 10. Whoever made one chooses who can open it: everyone, admins and up, or head admins and up. The site owner can change or open any of them.
 
-Private messages are between two people, and either can block the other. Staff can't read them on the site, but they are not encrypted: whoever runs the Supabase project could look in the database.
+Twexts are private messages between two people, and either can block the other. Staff can't read them on the site, but they are not encrypted: whoever runs the Supabase project could look in the database.
 
 ## Money and profiles
 
 Pixel Market is built in as its own tab (`docs/market`), and everyone's Twax account is their market account. Joining gives $1,000. After that, new money only comes from:
 
-- **Daily reward:** $100, plus $20 for each day in a row, up to $220.
+- **3rds:** a reward every 8 hours, a third of a day. It starts at $100 and doubles each time you claim within 20 minutes of it being ready, up to $6,400. Miss it and it starts over.
+- **Games:** the ones in `docs/play` pay for playing, up to 1,000 points in 24 hours. The database limits how fast. The games run in the player's browser, so a determined cheater can still reach the limit.
 - **Events:** $150 for being in the call, or writing in the chat, while the event is on. Up to 3 a day.
 
 The owner adds companies and settles transfers under **Run market**, which also checks that all the money adds up. It is all pretend money.
@@ -58,7 +70,7 @@ Admins, head admins and the owner can schedule an event in any chat or call. Peo
 | | Member | Admin | Head admin | Owner |
 | --- | --- | --- | --- | --- |
 | Chat, play, make games, report people | yes | yes | yes | yes |
-| Make their own chats and calls, buy things, send private messages | yes | yes | yes | yes |
+| Make their own chats and calls, buy things, send Twexts | yes | yes | yes | yes |
 | Create events, open admin chats and calls, see orders, kick from calls, ask for a ban | | yes | yes | yes |
 | Ban, mute, delete messages, remove player-made games | | | yes | yes |
 | Make people admin or member | | | yes | yes |

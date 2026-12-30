@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Skyline Obby</title>
+<style>
+#stage{left:14px;top:14px;min-width:190px}#stage b{font-size:34px;line-height:1;display:block}#stage .bar{height:8px;background:#0006;border-radius:4px;margin-top:8px;overflow:hidden}#stage i{display:block;height:100%;background:#ffd84a}
+#lead{right:14px;top:14px;font-size:15px;min-width:160px}#lead div{display:flex;justify-content:space-between;gap:16px;line-height:1.5}#lead .me{color:#ffd84a}
+</style>
+</head>
+<body>
+<!--ENGINE-->
+<div class="h card" id="stage"><b></b><span></span><div class="bar"><i></i></div></div><div class="h card" id="lead"></div>
+<script>
+// ---------- The course: 75 stages, the same for everyone ----------
+const G = 30, JUMP = 11.6, RUN = 8.2, STAGES = 75, parts = [], checks = [], way = [];
+const TIER = [{ n: 'Easy', c: ['#4fc46b', '#ffd84a', '#5ab8ff', '#ff9f5a', '#c78bff'], pay: 5 }, { n: 'Medium', c: ['#ffb02e', '#3fa7f5', '#ff7ab0', '#38c7b0', '#a27bff'], pay: 10 }, { n: 'Hard', c: ['#ff5a4d', '#8b52d6', '#ff8a1f', '#2f55f5', '#e0499a'], pay: 20 }];
+const tierOf = (i) => Math.min(2, Math.floor(i / 25));
+(() => {
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647); // Same numbers every time.
+  let px = 0, py = 0, pz = 0, dir = 0, col = '', st = 0; const D = [[0, -1], [1, 0], [0, 1], [1, 0]]; // The path snakes: away, across, back, across.
+  // Local coordinates: f forward from the last checkpoint, s to the side, u up.
+  const at = (f, s, u) => { const [dx, dz] = D[dir]; return [px + dx * f - dz * s, py + u, pz + dz * f + dx * s]; };
+  const part = (f, s, u, len, wid, hgt, o = {}) => { const [x, y, z] = at(f, s, u), t = D[dir][0] !== 0, p = { x, y, z, w: t ? len : wid, d: t ? wid : len, h: hgt, k: 'solid', c: col, st, bx: x, by: y, bz: z, ...o }; if (o.mv) { const a = at(f + (o.mv[0] || 0), s + (o.mv[1] || 0), u + (o.mv[2] || 0)); p.mv = [a[0] - x, a[1] - y, a[2] - z]; } parts.push(p); return p; };
+  const step = (f, s, u, len, wid, o = {}) => { const p = part(f, s, u - .6, len, wid, .6, o); way.push({ st, p, f }); return p; }; // Somewhere to stand; u is its top.
+  const kill = (f, s, u, len, wid, hgt, o = {}) => part(f, s, u, len, wid, hgt, { k: 'kill', c: '#ff2e3f', ...o });
+  // Each kind builds one stage and says how long it was, and how far it climbed. t: 0 easiest to 1 hardest.
+  const KIND = {
+    hops(t, n, gap, size) { let f = 2.4; for (let i = 0; i < n; i++) { f += gap + size / 2; step(f, (rnd() - .5) * 2.4 * (1 + t), 0, size, size); f += size / 2; } return [f + gap, 0]; },
+    stairs(t, n, rise, gap = 1.2) { let f = 2.4, u = 0; for (let i = 0; i < n; i++) { u += rise; f += gap + 1.2; step(f, (i % 2 ? 1 : -1) * t * 1.4, u, 2.4, 2.8 - t); f += 1.2; } return [f + 1.6, u]; },
+    beam(t, wid, turns) { let f = 2.6, s = 0; for (let i = 0; i < turns; i++) { step(f + 3, s, 0, 6 + wid, wid); f += 6; const q = (i % 2 ? -1 : 1) * 3.2; if (i < turns - 1) { step(f, s + q / 2, 0, wid, 3.2 + wid); s += q; } } const l = way.at(-1).p; return [f + 1.8, 0]; },
+    strips(t, n, len, clear) { let f = 2.6; for (let i = 0; i < n; i++) { step(f + clear / 2, 0, 0, clear, 5); f += clear; part(f + len / 2, 0, -.6, len, 5, .56); kill(f + len / 2, 0, -.05, len, 5, .12); f += len; } step(f + 1.2, 0, 0, 2.4, 5); return [f + 3.2, 0]; },
+    walls(t, n, wid) { const L = n * 5 + 2; step(2.4 + L / 2, 0, 0, L, 7); for (let i = 0; i < n; i++) { const g = (i % 2 ? 1 : -1) * (1 + t * 1.4); const f = 5 + i * 5, a = g - wid / 2 + 3.5, b = 3.5 - g - wid / 2; if (a > .1) kill(f, -3.5 + a / 2, 0, .5, a, 2.6); if (b > .1) kill(f, 3.5 - b / 2, 0, .5, b, 2.6); way.push({ st, f, go: at(f, g, 0) }); } return [L + 4, 0]; },
+    pads(t, n, rise) { let f = 2.4, u = 0; for (let i = 0; i < n; i++) { f += 2.4; step(f, 0, u, 2.6, 2.6, { k: 'pad', c: '#38e0ff', boost: 19 }); f += 4.6; u += rise; step(f, 0, u, 3.2, 3.2); f += 1.6; } return [f + 1.8, u]; },
+    lifts(t, n, gap, size, sec) { let f = 2.4; for (let i = 0; i < n; i++) { f += gap + size / 2; step(f, 0, 0, size, size, { mv: [0, 2.2 + t, 0], sec: sec + i * .23, ph: i * 1.7 }); f += size / 2; } return [f + gap, 0]; },
+    ferry(t, n, dist, sec) { let f = 1.6; for (let i = 0; i < n; i++) { const l = dist / 2; step(f + 2.4 + l, 0, 0, 2.8, 2.8, { mv: [l - .2, 0, 0], sec, ph: i * 2 }); f += dist + 4.4; if (i < n - 1) { step(f + 1, 0, 0, 2.4, 2.4); f += 2; } } return [f + .4, 0]; },
+    fade(t, n, gap, size) { let f = 2.4; for (let i = 0; i < n; i++) { f += gap + size / 2; step(f, (rnd() - .5) * 1.8, 0, size, size, { k: 'fade', c: '#ffffff', hold: .75 - t * .25 }); f += size / 2; } return [f + gap, 0]; },
+    spin(t, n, sp) { let f = 2; for (let i = 0; i < n; i++) { step(f + 5.4, 0, 0, 9, 9); const [x, y, z] = at(f + 5.4, 0, 0); parts.push({ k: 'spin', x, y: y + .45, z, r: 4.3, sp: sp * (i % 2 ? -1 : 1), two: t > .5, st, w: 9, d: 9, h: 1, bx: x, by: y, bz: z }); f += 10.6; } return [f + 1.4, 0]; },
+    belt(t, n, force) { let f = 2.4; for (let i = 0; i < n; i++) { f += 1.6; const [dx, dz] = D[dir], q = i % 2 ? 1 : -1; step(f + 3, 0, 0, 6, 3.4 - t, { k: 'belt', c: '#48505f', bv: [-dz * q * force, dx * q * force] }); f += 6; } return [f + 1.6, 0]; },
+    sweep(t, n, sec) { const L = n * 4.2 + 2; step(2.4 + L / 2, 0, 0, L, 6); for (let i = 0; i < n; i++) kill(5 + i * 4.2, 0, 0, .7, 1.7, 1.8, { mv: [0, 2.5, 0], sec, ph: i * 1.1 }); return [L + 4, 0]; },
+    crush(t, n, sec) { const L = n * 4.4 + 2; step(2.4 + L / 2, 0, 0, L, 3); for (let i = 0; i < n; i++) kill(5 + i * 4.4, 0, 1.7, 1.6, 3.1, 1.4, { mv: [0, 0, 1.6], sec, ph: i * 1.4 }); return [L + 4, 0]; },
+  };
+  const E = 0, PLAN = [ // 25 of each difficulty. x runs from 0 to 1 across them.
+    [(x) => KIND.hops(x * .3, 3, 2 + x * .8, 3.2 - x * .4), (x) => KIND.stairs(x * .4, 5, .9 + x * .3), (x) => KIND.beam(0, 1.6 - x * .4, 2), (x) => KIND.strips(0, 3, 1 + x * .6, 3), (x) => KIND.pads(0, 1 + (x > .5), 3), (x) => KIND.walls(0, 3, 3.4 - x * .5), (x) => KIND.hops(x * .5, 4, 2.4 + x * .8, 2.6), (x) => KIND.belt(0, 2, 1.4 + x), (x) => KIND.sweep(0, 2, 4.4 - x), (x) => KIND.lifts(0, 2, 2, 3, 4.4)],
+    [(x) => KIND.hops(x * .7, 5, 3.1 + x * .5, 2.1 - x * .3), (x) => KIND.beam(0, .95 - x * .2, 3), (x) => KIND.fade(x * .4, 4, 2.4 + x * .4, 2.4), (x) => KIND.spin(0, 2, 1.1 + x * .5), (x) => KIND.ferry(0, 1 + (x > .5), 7, 4.6 - x * .6), (x) => KIND.strips(0, 5, 2 + x * .6, 2.3), (x) => KIND.stairs(.6, 7, 1.5 + x * .2), (x) => KIND.walls(.6, 5, 2.4 - x * .3), (x) => KIND.lifts(.3, 4, 2.4, 2.4, 3.6), (x) => KIND.belt(.5, 3, 3 + x), (x) => KIND.sweep(.4, 4, 3.2 - x * .4), (x) => KIND.pads(0, 3, 4), (x) => KIND.crush(0, 3, 3.4 - x * .3)],
+    [(x) => KIND.hops(1, 7, 3.9 + x * .4, 1.4 - x * .2), (x) => KIND.fade(.8 + x * .2, 7, 3.1 + x * .3, 1.7), (x) => KIND.spin(.8, 3, 1.5 + x * .4), (x) => KIND.beam(0, .55 - x * .1, 5), (x) => KIND.ferry(0, 3, 8.5, 3.5 - x * .3), (x) => KIND.strips(0, 7, 3 + x * .4, 1.6), (x) => KIND.stairs(1, 11, 1.8, 1.5), (x) => KIND.walls(1, 8, 1.7 - x * .2), (x) => KIND.lifts(1, 6, 2.6, 1.8, 2.7), (x) => KIND.belt(1, 5, 4.2 + x * .5), (x) => KIND.sweep(1, 7, 2.3 - x * .15), (x) => KIND.pads(0, 5, 4.6), (x) => KIND.crush(1, 6, 2.5 - x * .2)]];
+  const flat = () => { const p = part(0, 0, -1, 5, 5, 1, { k: 'check', c: '#f4f6f8' }); checks.push({ x: px, y: py, z: pz, dir, p }); way.push({ st, p, f: 0, check: st }); };
+  for (st = 0; st < STAGES; st++) { const T0 = TIER[tierOf(st)], i = st % 25, x = i / 24, list = PLAN[tierOf(st)]; col = T0.c[i % 5]; flat(); const [len, up] = list[(i + Math.floor(i / list.length) * 3) % list.length](x); [px, py, pz] = at(len + 2.5, 0, up); if (st % 6 === 5) dir = (dir + 1) % 4; }
+  flat(); parts.at(-1).c = '#ffd84a'; parts.at(-1).w = parts.at(-1).d = 9;
+})();
+
+// ---------- Moving parts ----------
+let t = 0; const faded = new Map();
+function place(p, time) { if (p.mv) { const k = Math.sin(time * 2 * PI / p.sec + p.ph); p.x = p.bx + p.mv[0] * k; p.y = p.by + p.mv[1] * k; p.z = p.bz + p.mv[2] * k; } }
+const solid = (p) => p.k !== 'kill' && p.k !== 'spin' && !(p.k === 'fade' && faded.has(p) && t - faded.get(p) > p.hold);
+const me = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, air: false, walk: 0, look: lookOf(T.player || 'You'), stage: 0, best: 0, coyote: 0, on: null, deaths: 0 }; let near = []; // Parts of the stages around the player
+const W = .34, H = 1.75; let nearAt = -9, falls = 0, runStart = 0;
+const lists = Array.from({ length: STAGES + 1 }, () => []); for (const p of parts) lists[p.st].push(p);
+function toCheck() { const c = checks[me.stage]; me.x = c.x; me.y = c.y + .1; me.z = c.z; me.vx = me.vy = me.vz = 0; me.on = null; faded.clear(); }
+function die(why) { burst(me.x, me.y + 1, me.z, '#ff5a4d', 16); tone(320, .35, .1, 'square', 70); me.deaths++; toCheck(); cam.yaw = [0, -PI / 2, PI, -PI / 2][checks[me.stage].dir]; }
+function reach(s) { const paid = s > me.best; me.stage = s; if (paid) { me.best = s; const q = TIER[tierOf(s - 1)]; earn(q.pay); if (s === STAGES) { earn(100); chime(523, 659, 784, 1046, 1318); big('You finished the obby!', `75 stages, ${me.deaths} falls`, 6000); } else { chime(660, 990); if (s % 25 === 0) big(`${TIER[tierOf(s)].n} stages`, `You beat every ${TIER[tierOf(s - 1)].n.toLowerCase()} one`); } } else tone(660, .1, .06); save(); send(true); }
+let saveT; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => T.save({ stage: me.stage, best: me.best, deaths: me.deaths }), 500); };
+// Moves the player by one tick. ix, iz: where they want to go. Everything that can touch them is in here.
+function move(ix, iz, jump, dt) {
+  if (Math.abs(nearAt - me.stage) > 0) { nearAt = me.stage; near = [...(lists[me.stage - 1] || []), ...lists[me.stage], ...(lists[me.stage + 1] || [])]; }
+  for (const p of near) if (p.mv) { const x = p.x, y = p.y, z = p.z; place(p, t); if (me.on === p) { me.x += p.x - x; me.y += p.y - y; me.z += p.z - z; } }
+  const l = hyp(ix, iz); if (l > 1) { ix /= l; iz /= l; } const k = 1 - Math.exp(-(me.air ? 9 : 16) * dt); me.vx += (ix * RUN - me.vx) * k; me.vz += (iz * RUN - me.vz) * k; let dx = me.vx * dt, dz = me.vz * dt; if (me.on?.k === 'belt') { dx += me.on.bv[0] * dt; dz += me.on.bv[1] * dt; }
+  me.coyote = me.air ? me.coyote - dt : .09; if (jump && me.coyote > 0) { me.vy = JUMP; me.air = true; me.coyote = 0; me.on = null; tone(300, .1, .04, 'triangle', 520); } me.vy = Math.max(-40, me.vy - G * dt);
+  const hit = (p) => me.x + W > p.x - p.w / 2 && me.x - W < p.x + p.w / 2 && me.z + W > p.z - p.d / 2 && me.z - W < p.z + p.d / 2 && me.y + H > p.y && me.y < p.y + p.h;
+  me.x += dx; for (const p of near) if (solid(p) && hit(p)) { if (p.y + p.h - me.y < .35) me.y = p.y + p.h; else me.x = me.x < p.x ? p.x - p.w / 2 - W - .001 : p.x + p.w / 2 + W + .001; }
+  me.z += dz; for (const p of near) if (solid(p) && hit(p)) { if (p.y + p.h - me.y < .35) me.y = p.y + p.h; else me.z = me.z < p.z ? p.z - p.d / 2 - W - .001 : p.z + p.d / 2 + W + .001; }
+  me.y += me.vy * dt; me.on = null; me.air = true; for (const p of near) if (solid(p) && hit(p)) { if (me.vy <= 0 && me.y > p.y + p.h - 1.1) { me.y = p.y + p.h - .0001; me.on = p; me.air = false; if (p.k === 'pad') { me.vy = p.boost; me.air = true; me.on = null; me.coyote = 0; tone(240, .3, .08, 'triangle', 900); } else me.vy = 0; if (p.k === 'fade' && !faded.has(p)) faded.set(p, t); if (p.k === 'check' && p.st > me.stage) reach(p.st); } else if (me.vy > 0) { me.y = p.y - H - .001; me.vy = 0; } }
+  for (const [p, a] of faded) if (t - a > p.hold + 1.6) faded.delete(p);
+  for (const p of near) { if (p.k === 'kill' && hit(p)) return die('kill'); if (p.k === 'spin' && Math.abs(me.y - p.y) < .9 && me.y < p.y + .3) { const a = t * p.sp, x = me.x - p.x, z = me.z - p.z, al = x * Math.sin(a) + z * Math.cos(a), of = Math.abs(x * Math.cos(a) - z * Math.sin(a)); if (of < W + .12 && Math.abs(al) < p.r && (p.two || al > -.3)) return die('spin'); } }
+  if (me.y < checks[me.stage].y - 16) return die('fall'); me.walk += hyp(me.vx, me.vz) * dt * 1.5;
+}
+
+// ---------- Other players ----------
+const others = new Map(); let net = null, sendT = 0; const send = (sure) => net && T.send(['p', +me.x.toFixed(2), +me.y.toFixed(2), +me.z.toFixed(2), +me.yaw.toFixed(2), me.stage, me.air ? 1 : 0], { fast: !sure });
+async function online() { if (!T.join) return; const m = await T.join({ join(id, name) { others.set(id, { id, name: String(name).slice(0, 18), x: 0, y: -999, z: 0, tx: 0, ty: -999, tz: 0, yaw: 0, tyaw: 0, vx: 0, vz: 0, walk: 0, stage: 0, look: lookOf(id) }); send(true); }, leave(id) { others.delete(id); }, message(id, d) { const p = others.get(id); if (!p || !Array.isArray(d) || d[0] !== 'p') return; p.tx = N(d[1]); p.ty = N(d[2]); p.tz = N(d[3]); p.tyaw = N(d[4]); p.stage = cl(d[5] | 0, 0, STAGES); p.air = !!d[6]; if (hyp(p.x - p.tx, p.y - p.ty, p.z - p.tz) > 12) { p.x = p.tx; p.y = p.ty; p.z = p.tz; } } }).catch(() => null); if (m) { net = m.id; feed('You are online'); } }
+
+// ---------- Drawing ----------
+const meshes = new Map(), mesh = (p) => { const k = [p.w.toFixed(2), p.h.toFixed(2), p.d.toFixed(2), p.c, p.k].join(); let m = meshes.get(k); if (!m) { const g = new Geo(), w = p.w, h = p.h, d = p.d; if (p.k === 'belt') { g.box(0, 0, 0, w, h, d, p.c); const q = p.bv[0] ? 1 : 0; for (let i = -1; i <= 1; i++) g.box(q ? 0 : 0, h, i * (q ? d : w) / 3.4 * (q ? 1 : 0) || 0, q ? w * .7 : .2, .02, q ? .2 : d * .7, '#ffd84a'); } else if (p.k === 'check') { g.box(0, 0, 0, w, h, d, p.c, .97, .97).box(0, h, 0, w * .7, .03, d * .7, '#2f6fe0'); for (const s of [-1, 1]) for (const v of [-1, 1]) g.box(s * (w / 2 - .25), h, v * (d / 2 - .25), .3, .5, .3, '#2f6fe0'); } else if (p.k === 'pad') g.box(0, 0, 0, w, h, d, '#2b3040').box(0, h, 0, w * .8, .08, d * .8, p.c); else if (p.k === 'kill') g.box(0, 0, 0, w, h, d, p.c); else g.box(0, 0, 0, w, h, d, p.c, .96, .96).box(0, h - .02, 0, w * .9, .03, d * .9, shade(p.c, 1.12)); m = g.done(); meshes.set(k, m); } return m; };
+const BAR = new Geo().box(0, -.12, 2.1, .26, .3, 4.3, '#ff2e3f').done(), BAR2 = new Geo().box(0, -.12, 0, .26, .3, 8.6, '#ff2e3f').done(), HUB = new Geo().cyl(0, 0, 0, .5, .9, '#2b3040', 'y', 14).done(), TOWER = ['#8fb4e6', '#a9c3ea', '#c1b5e8'].map((c, v) => { const g = new Geo(); g.box(0, 0, 0, 1, 1, 1, c); for (let i = 1; i < 9; i++) for (const s of [-1, 1]) { g.box(0, i / 9, s * .502, .8, .03, .004, '#e8f0ff'); g.box(s * .502, i / 9, 0, .004, .03, .8, '#e8f0ff'); } return g.done(); }), CLOUD = (() => { const g = new Geo(); for (let k = 0; k < 6; k++) g.ball((k - 2.5) * 6, Math.sin(k * 2) * 1.5, ((k * 5) % 4 - 1.5) * 4, 6 + ((k * 7) % 6), '#ffffff', .55, 7); return g.done(); })();
+const city = []; { let s = 3; const q = () => ((s = (s * 16807) % 2147483647) / 2147483647); for (const c of checks) for (let i = 0; i < 5; i++) { const a = q() * 6.28, r = 34 + q() * 70, h = 40 + q() * 60; city.push([c.x + Math.cos(a) * r, c.y - 34 - h + q() * 22, c.z + Math.sin(a) * r, 9 + q() * 12, h, i % 3, checks.indexOf(c), q() < .3]); } }
+Object.assign(env, { near: 60, far: 210 });
+const LIFTY = (p) => (p.k === 'fade' && faded.has(p) ? cl(1 - (t - faded.get(p)) / p.hold, 0, 1) : 1);
+function step(dt) { t += dt; cam.yaw -= inp.mx * .0023; cam.pitch = cl(cam.pitch - inp.my * .0023, -1.2, .9); inp.mx = inp.my = 0; if (inp.on) { const [r, f] = axes(), sn = Math.sin(cam.yaw), cs = Math.cos(cam.yaw), ix = r * cs - f * sn, iz = -r * sn - f * cs; move(ix, iz, K.Space || jumpBtn, dt); if (hyp(ix, iz) > .1) me.yaw += ang(me.yaw, Math.atan2(-ix, -iz)) * Math.min(1, dt * 14); } for (const p of others.values()) { const k = 1 - Math.exp(-12 * dt), x = p.x, z = p.z; p.x = lerp(p.x, p.tx, k); p.y = lerp(p.y, p.ty, k); p.z = lerp(p.z, p.tz, k); p.vx = (p.x - x) / dt; p.vz = (p.z - z) / dt; p.yaw += ang(p.yaw, p.tyaw) * k; p.walk += hyp(p.vx, p.vz) * dt * 1.5; } stepFx(dt); if (net && (sendT += dt) > .1) { sendT = 0; send(); } }
+function render(flushAll) {
+  const back = 7.5, cp = Math.cos(cam.pitch); cam.x = me.x + Math.sin(cam.yaw) * cp * back; cam.z = me.z + Math.cos(cam.yaw) * cp * back; cam.y = me.y + 2.2 - Math.sin(cam.pitch) * back; cam.fov = innerWidth < innerHeight ? 1.35 : 1.1;
+  const under = (x, y, z) => { let b = null; for (const p of near) if (solid(p) && x > p.x - p.w / 2 && x < p.x + p.w / 2 && z > p.z - p.d / 2 && z < p.z + p.d / 2 && p.y + p.h <= y + .4 && (!b || p.y + p.h > b.y + b.h)) b = p; return b && { x0: b.x - b.w / 2, x1: b.x + b.w / 2, z0: b.z - b.d / 2, z1: b.z + b.d / 2, y: b.y + b.h }; };
+  for (let i = Math.max(0, me.stage - 3); i <= Math.min(STAGES, me.stage + 7); i++) for (const p of lists[i]) { if (p.k === 'spin') { draw(p.two ? BAR2 : BAR, mat(p.x, p.y, p.z, t * p.sp)); draw(HUB, mat(p.x, p.y, p.z)); continue; } if (p.mv && Math.abs(i - me.stage) > 1) place(p, t); const a = LIFTY(p); if (a > .02) draw(mesh(p), mat(p.x, p.y, p.z), { a: a < 1 ? .25 + a * .7 : 1, t: p.k === 'kill' ? [1, .6, .3, .18 + Math.sin(t * 5) * .14] : p.k === 'check' && p.st <= me.stage && p.st < STAGES ? [.3, .85, .45, .5] : null }); }
+  for (const c of city) if (Math.abs(c[6] - me.stage) < 9) draw(c[7] ? CLOUD : TOWER[c[5]], c[7] ? mat(c[0], c[1] + c[4], c[2], c[5], 0, 0, .7) : scale(mat(c[0], c[1], c[2]), c[3], c[4], c[3]));
+  if (cam.pitch < 1) drawPerson(me, { sy: under(me.x, me.y, me.z), arm: me.air ? 2.7 : undefined, arm2: me.air ? 2.7 : undefined }); for (const p of others.values()) if (Math.abs(p.stage - me.stage) < 8) drawPerson(p, { a: .55 }); drawFx(); flushAll();
+  for (const p of others.values()) if (Math.abs(p.stage - me.stage) < 5) label(p.x, p.y + 2.6, p.z, p.name, '#fff', 15); for (let i = me.stage; i <= Math.min(STAGES, me.stage + 2); i++) { const c = checks[i]; label(c.x, c.y + 3.4, c.z, i === STAGES ? 'FINISH' : String(i + 1), i === me.stage ? '#7dff9e' : '#fff', 20); }
+}
+let lk = ''; function hud() { const done = me.stage >= STAGES, q = TIER[tierOf(Math.min(me.stage, STAGES - 1))]; setText($('#stage b'), done ? 'Finished' : `Stage ${me.stage + 1}`); setText($('#stage span'), done ? `${me.deaths} falls` : `${q.n}, ${me.deaths} fall${me.deaths === 1 ? '' : 's'}`); $('#stage i').style.width = me.stage / STAGES * 100 + '%'; const all = [{ name: T.player || 'You', stage: me.stage, me: 1 }, ...others.values()].sort((a, b) => b.stage - a.stage).slice(0, 8), key = all.map((p) => p.name + p.stage).join(); if (key !== lk) { lk = key; $('#lead').replaceChildren(...all.map((p) => { const d = document.createElement('div'), a = document.createElement('span'), b = document.createElement('b'); if (p.me) d.className = 'me'; a.textContent = p.name; b.textContent = Math.min(STAGES, p.stage + 1); d.append(a, b); return d; })); } }
+let jumpBtn = false; touchBtn('Jump', 'right:24px;bottom:40px;width:96px;height:96px', () => (jumpBtn = true), () => (jumpBtn = false));
+hooks.key = (k) => { if (k === 'KeyR') { me.deaths++; toCheck(); } };
+const startAt = (s) => { me.stage = s; toCheck(); cam.yaw = [0, -PI / 2, PI, -PI / 2][checks[s].dir]; cam.pitch = -.3; nearAt = -9; online(); save(); }; toCheck(); cam.pitch = -.3;
+T.load().catch(() => null).then((d) => { const s = d && Number.isFinite(d.stage) ? cl(Math.floor(d.stage), 0, STAGES) : 0; me.best = d && Number.isFinite(d.best) ? cl(Math.floor(d.best), 0, STAGES) : 0; me.deaths = d?.deaths | 0; const over = () => { me.best = 0; me.deaths = 0; startAt(0); }; me.stage = s >= STAGES ? 0 : s; toCheck(); title('Skyline\nObby', '75 stages in the clouds. Reach each blue checkpoint to save your spot. Red kills you, white blocks vanish, and light blue pads launch you.', 'WASD move, mouse look, Space jump, R back to the checkpoint', s >= STAGES ? [['Play again', over]] : s ? [[`Stage ${s + 1}`, () => startAt(s)], ['Start over', over]] : [['Play', () => startAt(0)]]); });
+loop(step, render, hud); window.game = { me, parts, checks, way, lists, move, place, faded, toCheck, STAGES, tick(dt) { t += dt; }, get t() { return t; }, get others() { return others; }, get net() { return net; }, startAt, mute() { ac = null; } };
+</script>
+</body>
+</html>
