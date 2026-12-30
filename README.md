@@ -34,8 +34,7 @@ A point is $1 of market cash. The owner adds and deletes items. Each purchase is
 
 Twaxitivity can email you about purchases, and members about new Twexts and 3rds that are about to run out. Paste an API key on the **Staff** page and press **Send a test**. The key is kept in the database and never shown again. Don't put it in this repository.
 
-- **[Brevo](https://www.brevo.com):** free for 300 emails a day. Confirm a sender address there and it can email everyone.
-- **[Resend](https://resend.com):** only reaches the address you signed up with, unless you own a domain.
+It uses [Resend](https://resend.com). A free account reaches only the address you signed up with. To email members too, add a domain you own in Resend and put an address on it under **Send from**.
 
 Members are only emailed while they are off the site, at most once every 30 minutes about the same person. The email never includes the message. They can turn it off in their settings or with the link in every email. `pg_cron` in Supabase sends the 3rds emails on time; `setup.sql` turns it on.
 

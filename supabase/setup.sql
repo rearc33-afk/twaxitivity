@@ -596,6 +596,7 @@ revoke all on schema twax from public, anon;
 
 create table if not exists twax.settings (key text primary key, value text not null);
 insert into twax.settings values ('owner_code', upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))), ('join_code', ''), ('call_approval', 'off'), ('game_cost', '500'), ('buy_email', ''), ('resend_key', ''), ('mail_from', ''), ('thirds_max', '6400'), ('play_cap', '1000') on conflict do nothing;
+update twax.settings set value = '' where key = 'resend_key' and value like 'xkeysib-%'; -- Only Resend keys are used.
 delete from twax.settings where key = 'ai_daily';
 
 create table if not exists twax.users (
@@ -718,15 +719,14 @@ create or replace function twax.note(who text, did text) returns void language s
 do $$ begin create extension if not exists pg_net; exception when others then raise notice 'pg_net is not available: game checks and emails will not work'; end $$;
 create or replace function twax.web_get(url text) returns bigint language plpgsql set search_path = '' as $$ begin return net.http_get(url := url, headers := '{"User-Agent":"Twaxitivity game check","Accept":"*/*"}'::jsonb, timeout_milliseconds := 60000); exception when undefined_function or invalid_schema_name then raise exception 'Game checks are not turned on. The owner needs to enable pg_net in Supabase under Database, Extensions.' using errcode = 'P0001'; end $$;
 create or replace function twax.web_answer(req bigint) returns jsonb language plpgsql stable set search_path = '' as $$ declare a jsonb; begin select jsonb_build_object('code', q.status_code, 'type', coalesce(q.content_type, q.headers ->> 'content-type', q.headers ->> 'Content-Type', ''), 'headers', coalesce((select jsonb_object_agg(lower(k), v) from jsonb_each_text(q.headers) h(k, v)), '{}'), 'body', left(q.content, 400000), 'error', coalesce(q.error_msg, case when q.timed_out then 'timeout' end)) into a from net._http_response q where q.id = req; return a; exception when undefined_table or invalid_schema_name then return null; end $$;
--- Sends an email through Brevo or Resend, whichever key the owner saved. Returns the request number, or null when email is off.
--- Brevo can email anyone once the sender address is confirmed there. Resend can too, but only from a domain of your own; without one it only reaches the owner.
+-- Sends an email through Resend (resend.com). Returns the request number, or null when email is off.
+-- Resend can email anyone from a domain of your own; without one it only reaches the owner.
 create or replace function twax.owner_mail() returns text language sql stable set search_path = '' as $$ select coalesce(nullif(twax.setting('buy_email'), ''), (select a.email from auth.users a join twax.users u on u.id = a.id where u.role = 'owner')) $$;
 -- Members are only emailed once the owner picked a sender, so the owner's own address is never shown by accident.
 create or replace function twax.mails_all() returns boolean language sql stable set search_path = '' as $$ select twax.setting('resend_key') <> '' and twax.setting('mail_from') <> '' $$;
 create or replace function twax.send_mail(mail text, subject text, body text) returns bigint language plpgsql set search_path = '' as $$
 declare k text := twax.setting('resend_key'); sender text := nullif(twax.setting('mail_from'), ''); begin
   if coalesce(k, '') = '' or coalesce(mail, '') = '' then return null; end if;
-  if k like 'xkeysib-%' then return net.http_post(url := 'https://api.brevo.com/v3/smtp/email', body := jsonb_build_object('sender', jsonb_build_object('name', 'Twaxitivity', 'email', coalesce(sender, twax.owner_mail())), 'to', jsonb_build_array(jsonb_build_object('email', mail)), 'subject', left(subject, 150), 'textContent', body), headers := jsonb_build_object('Content-Type', 'application/json', 'api-key', k), timeout_milliseconds := 15000); end if;
   return net.http_post(url := 'https://api.resend.com/emails', body := jsonb_build_object('from', 'Twaxitivity <' || coalesce(sender, 'onboarding@resend.dev') || '>', 'to', jsonb_build_array(mail), 'subject', left(subject, 150), 'text', body), headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || k), timeout_milliseconds := 15000); exception when others then return null; end $$;
 create or replace function twax.email_owner(subject text, body text) returns bigint language sql set search_path = '' as $$ select twax.send_mail(twax.owner_mail(), subject, body) $$;
 -- Emails a member, at most 280 a day in all so a free account's limit isn't used up. Every email says how to stop them.
@@ -984,7 +984,7 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
   when 'approve' then perform twax.need(lvl >= 1 and twax.rank(t.role) < lvl, 'You can''t do that.'); update twax.users set approved = (b ->> 'on')::boolean where id = t.id; if not (b ->> 'on')::boolean then perform twax.drop_from_call(t.id); end if; perform twax.note(me.name, case when (b ->> 'on')::boolean then 'approved ' else 'removed approval from ' end || t.name || ' for calls'); perform twax.poke('twax:all', 'people');
   when 'staff' then perform twax.need(lvl >= 1, 'Staff only.'); return twax.staff(me);
   when 'setting' then
-    perform twax.need(lvl = 3, 'Only the owner can change settings.'); v := b ->> 'key'; w := btrim(coalesce(b ->> 'value', '')); perform twax.need((v = 'join_code' and length(w) <= 30) or (v = 'call_approval' and w in ('on', 'off')) or (v = 'game_cost' and w ~ '^\d{1,6}$') or (v = 'buy_email' and (w = '' or w ~ '^[^\s@]+@[^\s@]+\.[^\s@]+$')) or (v = 'mail_from' and (w = '' or w ~ '^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$')) or (v = 'thirds_max' and w ~ '^\d{3,7}$') or (v = 'play_cap' and w ~ '^\d{1,6}$') or (v = 'resend_key' and (w = '' or w ~ '^re_\w{8,200}$' or w ~ '^xkeysib-[\w-]{20,200}$')), 'That setting doesn''t look right.'); update twax.settings set value = w where key = v; perform twax.poke('twax:all', 'people');
+    perform twax.need(lvl = 3, 'Only the owner can change settings.'); v := b ->> 'key'; w := btrim(coalesce(b ->> 'value', '')); perform twax.need((v = 'join_code' and length(w) <= 30) or (v = 'call_approval' and w in ('on', 'off')) or (v = 'game_cost' and w ~ '^\d{1,6}$') or (v = 'buy_email' and (w = '' or w ~ '^[^\s@]+@[^\s@]+\.[^\s@]+$')) or (v = 'mail_from' and (w = '' or w ~ '^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$')) or (v = 'thirds_max' and w ~ '^\d{3,7}$') or (v = 'play_cap' and w ~ '^\d{1,6}$') or (v = 'resend_key' and (w = '' or w ~ '^re_\w{8,200}$')), 'That setting doesn''t look right.'); update twax.settings set value = w where key = v; perform twax.poke('twax:all', 'people');
 
   -- Calls
   when 'call_join' then
