@@ -16,6 +16,7 @@ function steer(dt) { cam.yaw -= inp.mx * .0023; cam.pitch = cl(cam.pitch - inp.m
 function chase(p, boxes, far = 8, up = 2.3) { const cp = Math.cos(cam.pitch), dx = Math.sin(cam.yaw) * cp, dz = Math.cos(cam.yaw) * cp, dy = -Math.sin(cam.pitch); let l = far; for (let i = 1.2; i < far; i += .35) { const x = p.x + dx * i, y = p.y + up + dy * i, z = p.z + dz * i; if (boxes.some((b) => !b.off && !b.thin && Math.abs(x - b.x) < b.w / 2 + .2 && Math.abs(z - b.z) < b.d / 2 + .2 && y > b.y - .2 && y < b.y + b.h + .2)) { l = i - .4; break; } } p.camL = lerp(p.camL ?? far, l, l < (p.camL ?? far) ? .5 : .08); cam.x = p.x + dx * p.camL; cam.y = p.y + up + dy * p.camL; cam.z = p.z + dz * p.camL; cam.fov = innerWidth < innerHeight ? 1.35 : 1.1; }
 const turnTo = (p, ix, iz, dt) => { if (hyp(ix, iz) > .1) p.yaw += ang(p.yaw, Math.atan2(-ix, -iz)) * Math.min(1, dt * 13); };
 
+// o.nobots: only real people play.
 // o.tag: for games with several modes. Messages whose ver doesn't start with it are from another mode.
 // o.ver: raise it when messages change. o.extra(p): short list sent with a body. o.state(): what the host shares. o.onState(s), o.onMsg(kind, data, from), o.onHost()
 function party(o) {
@@ -32,7 +33,7 @@ function party(o) {
         const p = others.get(id); if (!p || !Array.isArray(d) || (o.tag && !String(d[1]).startsWith(o.tag))) return; if (d[1] !== o.ver) { if (!told.has(id)) { told.add(id); big('New version', d[1] < o.ver ? `${p.name} has an old version. Ask them to exit the game and press Play again.` : 'Exit the game and press Play again to update.', 6000); } return; }
         if (d[0] === 'm') { if ((p.ok && (p.room || '') === room) || d[2] === 'hi') o.onMsg?.(String(d[2]), d[3], p); return; } if (d[0] !== 'p' || !(d[2] > (p.n || 0))) return; if (!p.ok && !o.rooms) feed(`${p.name} is here`); p.n = d[2]; p.heard = now; p.host = !!d[3]; p.room = String(d[7] || '').slice(0, 8); unpack(p, d[4]); if (o.rooms) { p.lobby = p.host ? d[5] : null; if (p.room !== room || !room) return; }
         if (p.host && !hosting && claims()[0] === p && d[5] && typeof d[5] === 'object') { const seen = new Set(); if (Array.isArray(d[6])) for (const q of d[6].slice(0, 12)) { if (!Array.isArray(q)) continue; const k = '#' + String(q[0]).slice(0, 18); seen.add(k); let b = bots.get(k); if (!b) bots.set(k, (b = body(k, k.slice(1)))); unpack(b, q[1]); } for (const k of [...bots.keys()]) if (!seen.has(k)) bots.delete(k); begun = true; o.onState(d[5], p); }
-      } }).catch(() => null) : null; if (m) { net = me.id = m.id; me.look = lookOf(m.id); } since = now; real = performance.now(); if (!net && !o.rooms) feed('Playing offline with bots');
+      } }).catch(() => null) : null; if (m) { net = me.id = m.id; me.look = lookOf(m.id); } since = now; real = performance.now(); if (!net && !o.rooms) feed(o.nobots ? "You're offline, so nobody else can join" : 'Playing offline with bots');
     },
     tick(dt) {
       now += dt; const r = performance.now(); if (r - real > 2500 && net && !S.fastForward) { hosting = false; since = now; } real = r; // This tab was hidden, so what we know is old.
