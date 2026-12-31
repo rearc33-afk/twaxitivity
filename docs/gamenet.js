@@ -11,7 +11,7 @@ export class GameNet {
   // Everyone shares server 1. Only when it is full do new players go to the next one.
   enter(s) {
     return new Promise((ok, no) => {
-      let settled = false, line = null; const fail = (m) => { if (settled) return; settled = true; clearTimeout(t); line.close(); no(new Error(m)); }, t = setTimeout(() => fail("Can't connect."), 9000);
+      let settled = false, line = null; const fail = (m) => { if (settled) return; settled = true; clearTimeout(t); line?.close(); no(new Error(m)); }, t = setTimeout(() => fail("Can't connect."), 9000);
       const seen = (ch) => { const all = Object.entries(ch.presenceState()).map(([id, v]) => ({ id, ...v.at(-1) })).sort((a, b) => a.t - b.t || (a.id < b.id ? -1 : 1)), mine = all.findIndex((p) => p.id === this.id); if (mine < 0) return; if (!settled) { settled = true; clearTimeout(t); if (mine >= MAX) { line.close(); return ok(false); } this.line = line; ok(true); } if (this.line === line) this.roster(all.slice(0, MAX)); };
       line = new Steady(`twax:game:${this.gameId}:${this.lane}${s}`, { private: true, broadcast: { self: false }, presence: { key: this.id, enabled: true } }, (ch) => {
         ch.on('presence', { event: 'sync' }, () => seen(ch)).on('broadcast', { event: 's' }, ({ payload }) => { for (const m of payload?.l || [payload]) { if (m?.k === 'bye') this.drop(m.f); else if (m?.t === this.id) this.known(m.f, () => this.queue(m)); } }).on('broadcast', { event: 'r' }, ({ payload: m }) => { if (m && m.f !== this.id) this.known(m.f, () => this.relayed(m)); });
@@ -50,5 +50,5 @@ export class GameNet {
     for (const p of [...this.peers.values()]) { if (this.line?.up && p.miss && now - p.miss > GRACE && now - p.heard > 5000) { this.drop(p.id); continue; } if (!open(p, 'sure') && this.id > p.id && now - (p.asked || 0) > ((p.goes || 0) < 3 ? 9000 : 60000)) { p.goes = (p.goes || 0) + 1; this.offer(p.id).catch((e) => console.warn(e)); } }
   }
   bye() { this.line?.send('s', { f: this.id, t: '*', k: 'bye' }); for (const p of this.peers.values()) if (open(p, 'sure')) try { p.sure.send('{"twaxBye":1}'); } catch { /* already closing */ } }
-  stop() { if (!this.shut) this.bye(); this.shut = true; removeEventListener('pagehide', this.away); clearInterval(this.timer); const l = [...this.peers.values()], line = this.line; this.line = null; this.peers.clear(); setTimeout(() => { for (const p of l) p.pc?.close(); line?.close(); }, 200); }
+  stop() { if (this.line) this.bye(); this.shut = true; removeEventListener('pagehide', this.away); clearInterval(this.timer); const l = [...this.peers.values()], line = this.line; this.line = null; this.peers.clear(); setTimeout(() => { for (const p of l) p.pc?.close(); line?.close(); }, 200); }
 }
