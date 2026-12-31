@@ -76,6 +76,7 @@ main.v-market{overflow:hidden}.market{height:100%}.market iframe{border:0;width:
 .mines{display:grid;gap:8px}.mine{display:flex;align-items:center;gap:14px;text-align:left;text-decoration:none;background:var(--bg);color:var(--ink);border-radius:14px;padding:10px 14px}.mine small{display:block;color:var(--dim)}.mi{width:46px;height:46px;border-radius:12px;display:grid;place-items:center;font-size:24px}.bylink{display:grid;gap:14px}
 /* The owner's reminder that the database is behind */
 .behind{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:center;background:var(--card);border:2px solid #ff5a36;border-radius:16px;padding:14px 18px}.behind .grow{min-width:min(100%,300px)}.behind p{margin:4px 0 0}
+.pin{font-size:28px!important;letter-spacing:9px;text-align:center}
 /* Playing */
 #player{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;background:#0c101b}.pbar{display:flex;gap:14px;align-items:center;padding:7px 12px;color:#fff}.pbar .btn{background:#2a3350;border-color:#2a3350}.sync{margin-left:auto;color:#a4aec5;font-size:14px}#player .game{flex:1;height:auto;background:#000}
 dialog{border:0;border-radius:18px;padding:26px;width:min(440px,94vw);background:var(--card);color:var(--ink)}dialog::backdrop{background:#0a1024b0}dialog form,.pcard{display:grid;gap:15px}dialog .x{position:absolute;right:14px;top:14px}dialog h2{font:800 25px/1.15 Bricolage,sans-serif;padding-right:30px}dialog>.row{margin-top:18px}.pcard{justify-items:start}.pcard .field{width:100%}

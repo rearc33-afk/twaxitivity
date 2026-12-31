@@ -595,7 +595,7 @@ create schema if not exists twax;
 revoke all on schema twax from public, anon;
 
 create table if not exists twax.settings (key text primary key, value text not null);
-insert into twax.settings values ('owner_code', upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))), ('join_code', ''), ('call_approval', 'off'), ('game_cost', '500'), ('buy_email', ''), ('resend_key', ''), ('mail_from', ''), ('gmail_url', ''), ('gmail_secret', replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '')), ('thirds_max', '6400'), ('play_cap', '1000') on conflict do nothing;
+insert into twax.settings values ('owner_code', upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))), ('join_code', ''), ('call_approval', 'off'), ('game_cost', '500'), ('buy_email', ''), ('resend_key', ''), ('mail_from', ''), ('gmail_url', ''), ('gmail_secret', replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '')), ('thirds_max', '6400'), ('play_cap', '1000'), ('email_domain', ''), ('confirm_email', 'on') on conflict do nothing;
 update twax.settings set value = '' where key = 'resend_key' and value like 'xkeysib-%'; -- Only Resend keys are used.
 delete from twax.settings where key = 'ai_daily';
 
@@ -622,6 +622,8 @@ create index if not exists mails_at on twax.mails (at);
 create index if not exists mails_who on twax.mails (who, kind, at desc);
 -- Points earned by playing, in the 24 hours that began at start.
 create table if not exists twax.earned (who uuid primary key references twax.users on delete cascade, start timestamptz not null default now(), total int not null default 0, last timestamptz not null default now());
+create table if not exists twax.confirms (who uuid primary key references auth.users on delete cascade, email text not null, hash text not null, sent timestamptz not null default now(), tries int not null default 0, ok boolean not null default false, req bigint);
+create table if not exists twax.code_sends (who uuid not null, at timestamptz not null default now());
 create table if not exists twax.daily (who uuid primary key references twax.users on delete cascade, last timestamptz not null, streak int not null, claims int not null default 1);
 alter table twax.daily add column if not exists told timestamptz; -- The claim this person was last emailed about.
 create table if not exists twax.attended (who uuid references twax.users on delete cascade, event bigint, at timestamptz not null default now(), primary key (who, event));
@@ -758,7 +760,7 @@ create or replace function twax.email_owner(subject text, body text) returns big
 -- Emails a member, at most 80 a day in all: Gmail allows 100, and the owner's purchase emails need room. Every email says how to stop them.
 create or replace function twax.mail_member(t twax.users, k text, other uuid, subject text, body text) returns void language plpgsql set search_path = '' as $$
 declare req bigint; begin
-  if t.banned or (t.role <> 'owner' and not twax.mails_all()) or not twax.mails_on() then return; end if; if (select count(*) from twax.mails where at > now() - interval '24 hours') >= 80 then return; end if;
+  if t.banned or (t.role <> 'owner' and not twax.mails_all()) or not twax.mails_on() then return; end if; if (select count(*) from twax.mails where at > now() - interval '24 hours') + (select count(*) from twax.code_sends where at > now() - interval '24 hours') >= 80 then return; end if;
   req := twax.send_mail(case when t.role = 'owner' then twax.owner_mail() else (select email from auth.users where id = t.id) end, subject, body || E'\n\nStop all emails from Twaxitivity: https://rearc33-afk.github.io/twaxitivity/#/stop/' || t.mail_code); if req is not null then insert into twax.mails (who, kind, about, req) values (t.id, k, other, req); end if; end $$;
 create or replace function twax.mail_state(req bigint) returns text language sql stable set search_path = '' as $$ select case when req is null then 'off' when a is null then 'sending' when a ->> 'error' is not null or a ->> 'body' ~ '"ok":\s*false' or a ->> 'body' ~* '<html' and (a ->> 'code')::int between 200 and 299 then 'failed' when (a ->> 'code')::int between 200 and 299 or (a ->> 'code')::int in (302, 405) then 'sent' else 'failed' end from (select twax.web_answer(req) as a) q $$;
 
@@ -811,13 +813,38 @@ create or replace function twax.page(t twax.users) returns jsonb language sql st
     'made', (select count(*) from twax.games where author = t.id and published and not removed), 'made_plays', (select coalesce(sum(plays), 0) from twax.games where author = t.id and published and not removed),
     'events', (select count(*) from twax.attended where who = t.id), 'streak', (twax.thirds(t.id) ->> 'streak')::int) from (select m.id, m.cash, twax.worth(m.id) as worth from market.users m where m.twax = t.id) w $$;
 
-create or replace function twax.join_site(uid uuid, body jsonb) returns void language plpgsql set search_path = '' as $$
-declare n text := twax.words(body, 'name', 3, 18, 'Your username'); code text := upper(btrim(coalesce(body ->> 'code', ''))); boss boolean := false; begin
+-- Signing up. The owner can say which emails may join (everything after the @). New people get a 6-digit code by email and need it to get in.
+-- Accounts from before this keep working. The owner code skips both.
+create or replace function twax.send_code(uid uuid, mail text) returns void language plpgsql set search_path = '' as $$
+declare k twax.confirms; c text; r bigint; begin
+  select * into k from twax.confirms where who = uid; if k.sent > now() - interval '60 seconds' and k.email = mail then return; end if;
+  perform twax.need(twax.mails_all(), 'New accounts are paused: sending emails is not set up yet. Tell the owner.'); perform twax.need((select count(*) from twax.code_sends where who = uid and at > now() - interval '24 hours') < 6, 'You asked for too many codes. Try again tomorrow.');
+  perform twax.need((select count(*) from twax.code_sends where at > now() - interval '24 hours') + (select count(*) from twax.mails where at > now() - interval '24 hours') < 95, 'Too many emails were sent today. Try again tomorrow.');
+  c := lpad((('x' || substr(md5(gen_random_uuid()::text || gen_random_uuid()::text), 1, 7))::bit(28)::int % 1000000)::text, 6, '0'); r := twax.send_mail(mail, c || ' is your Twaxitivity code', E'Your code is ' || c || E'\n\nType it on Twaxitivity to finish making your account. It works for 30 minutes.\n\nIf you did not ask for this, ignore this email.');
+  perform twax.need(r is not null, 'That email could not be sent. Try again later.'); insert into twax.code_sends (who) values (uid); insert into twax.confirms (who, email, hash, req) values (uid, mail, md5(uid::text || c), r) on conflict (who) do update set email = excluded.email, hash = excluded.hash, req = excluded.req, sent = now(), tries = 0, ok = false; end $$;
+drop function if exists twax.join_site(uuid, jsonb);
+-- Returns null when the account is made, or what is still missing.
+create function twax.join_site(uid uuid, body jsonb) returns jsonb language plpgsql set search_path = '' as $$
+declare n text := twax.words(body, 'name', 3, 18, 'Your username'); code text := upper(btrim(coalesce(body ->> 'code', ''))); boss boolean := false; mail text; dom text := lower(twax.setting('email_domain')); k twax.confirms; try text := btrim(coalesce(body ->> 'confirm', '')); begin
   perform twax.need(n ~ '^\w+$', 'Usernames can use letters, numbers and _ only.'); perform twax.need(not exists (select 1 from twax.users where lower(name) = lower(n)), 'That username is taken.');
   if code <> '' and code = twax.setting('owner_code') then perform twax.need(not exists (select 1 from twax.users where role = 'owner'), 'The owner code was already used.'); boss := true;
   elsif twax.setting('join_code') <> '' then perform twax.need(code = upper(twax.setting('join_code')), 'You need the join code to make an account. Ask someone who is already in.'); end if;
+  if not boss then
+    select lower(btrim(email)) into mail from auth.users where id = uid; if dom <> '' then perform twax.need(coalesce(split_part(mail, '@', 2) = dom and mail !~ '@.*@' and split_part(mail, '@', 1) !~ '\+', false), 'Only emails that end in @' || dom || ' can sign up.'); end if;
+    if twax.setting('confirm_email') = 'on' then
+      -- Someone who never typed their code doesn't get to keep an email address from its real owner.
+      delete from auth.users a using twax.confirms c where a.id = c.who and a.id <> uid and not c.ok and c.sent < now() - interval '24 hours' and not exists (select 1 from twax.users where id = a.id);
+      select * into k from twax.confirms where who = uid for update; if k.email is distinct from mail then k.ok := false; k.hash := null; end if;
+      if not coalesce(k.ok, false) then
+        if try = '' or k.hash is null then perform twax.send_code(uid, mail); return jsonb_build_object('confirm', mail); end if;
+        if k.sent < now() - interval '30 minutes' or k.tries >= 6 then return jsonb_build_object('confirm', mail, 'why', 'That code does not work any more. Ask for a new one.'); end if;
+        if k.hash <> md5(uid::text || try) then update twax.confirms set tries = tries + 1 where who = uid; return jsonb_build_object('confirm', mail, 'why', 'That is not the code. Check the newest email.'); end if;
+        update twax.confirms set ok = true where who = uid;
+      end if;
+    end if;
+  end if;
   insert into twax.users (id, name, color, role, approved) values (uid, n, coalesce(body ->> 'color', '#2f6bff'), case when boss then 'owner' else 'member' end, boss);
-  perform twax.poke('twax:all', 'people'); end $$;
+  perform twax.poke('twax:all', 'people'); return null; end $$;
 
 create or replace function twax.game_json(g twax.games) returns jsonb language sql stable set search_path = '' as $$
   select jsonb_build_object('id', g.id, 'title', g.title, 'about', g.about, 'icon', g.icon, 'color', g.color, 'url', g.url, 'image', g.image, 'keys', g.save_keys, 'author', g.author, 'published', g.published, 'plays', g.plays, 'at', g.at, 'updated', g.updated, 'news', g.news, 'pays', g.pays, 'paid', g.paid, 'studio', coalesce(g.html like '<!--TWAX STUDIO-->%', false), 'undo', g.old_html is not null) $$;
@@ -1011,7 +1038,7 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
   when 'approve' then perform twax.need(lvl >= 1 and twax.rank(t.role) < lvl, 'You can''t do that.'); update twax.users set approved = (b ->> 'on')::boolean where id = t.id; if not (b ->> 'on')::boolean then perform twax.drop_from_call(t.id); end if; perform twax.note(me.name, case when (b ->> 'on')::boolean then 'approved ' else 'removed approval from ' end || t.name || ' for calls'); perform twax.poke('twax:all', 'people');
   when 'staff' then perform twax.need(lvl >= 1, 'Staff only.'); return twax.staff(me);
   when 'setting' then
-    perform twax.need(lvl = 3, 'Only the owner can change settings.'); v := b ->> 'key'; w := btrim(coalesce(b ->> 'value', '')); perform twax.need((v = 'join_code' and length(w) <= 30) or (v = 'call_approval' and w in ('on', 'off')) or (v = 'game_cost' and w ~ '^\d{1,6}$') or (v = 'buy_email' and (w = '' or w ~ '^[^\s@]+@[^\s@]+\.[^\s@]+$')) or (v = 'mail_from' and (w = '' or w ~ '^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$')) or (v = 'gmail_url' and (w = '' or w ~ '^https://script\.google\.com/macros/s/[\w-]{20,200}/exec$')) or (v = 'thirds_max' and w ~ '^\d{3,7}$') or (v = 'play_cap' and w ~ '^\d{1,6}$') or (v = 'resend_key' and (w = '' or w ~ '^re_\w{8,200}$')), 'That setting doesn''t look right.'); update twax.settings set value = w where key = v; perform twax.poke('twax:all', 'people');
+    perform twax.need(lvl = 3, 'Only the owner can change settings.'); v := b ->> 'key'; w := btrim(coalesce(b ->> 'value', '')); perform twax.need((v = 'join_code' and length(w) <= 30) or (v = 'email_domain' and (w = '' or w ~* '^@?[a-z0-9-]+(\.[a-z0-9-]+)+$')) or (v = 'confirm_email' and w in ('on', 'off')) or (v = 'call_approval' and w in ('on', 'off')) or (v = 'game_cost' and w ~ '^\d{1,6}$') or (v = 'buy_email' and (w = '' or w ~ '^[^\s@]+@[^\s@]+\.[^\s@]+$')) or (v = 'mail_from' and (w = '' or w ~ '^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$')) or (v = 'gmail_url' and (w = '' or w ~ '^https://script\.google\.com/macros/s/[\w-]{20,200}/exec$')) or (v = 'thirds_max' and w ~ '^\d{3,7}$') or (v = 'play_cap' and w ~ '^\d{1,6}$') or (v = 'resend_key' and (w = '' or w ~ '^re_\w{8,200}$')), 'That setting doesn''t look right.'); if v = 'email_domain' then w := lower(ltrim(w, '@')); end if; update twax.settings set value = w where key = v; perform twax.poke('twax:all', 'people');
 
   -- Calls
   when 'call_invite' then -- Rings someone, even while they are playing. They choose whether to join.
@@ -1064,12 +1091,16 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
   end case; return '{"ok":true}'; end $$;
 
 create or replace function public.twax(action text, body jsonb default '{}') returns jsonb language plpgsql security definer set search_path = '' as $$
-declare me twax.users; begin
+declare me twax.users; todo jsonb; begin
   perform twax.need(auth.uid() is not null, 'Log in first.'); select * into me from twax.users where id = auth.uid();
-  if me.id is null then if action <> 'join' then return '{"join":true}'; end if; perform twax.join_site(auth.uid(), body); select * into me from twax.users where id = auth.uid(); return twax.state(me); end if;
+  if me.id is null then if action <> 'join' then return '{"join":true}'; end if; todo := twax.join_site(auth.uid(), body); if todo is not null then return todo; end if; select * into me from twax.users where id = auth.uid(); return twax.state(me); end if;
   if me.banned then return jsonb_build_object('banned', coalesce(me.ban_reason, '')); end if; return twax.handle(me, action, body); end $$;
 revoke all on all functions in schema twax from public, anon, authenticated;
 grant execute on function twax.may_hear(text), twax.may_talk(text) to authenticated;
+-- What the sign-up page needs to know before anyone is logged in.
+create or replace function public.twax_rules() returns jsonb language sql stable security definer set search_path = '' as $$ select jsonb_build_object('domain', twax.setting('email_domain'), 'confirm', twax.setting('confirm_email') = 'on') $$;
+revoke all on function public.twax_rules() from public;
+grant execute on function public.twax_rules() to anon, authenticated;
 -- The link at the end of every email.
 create or replace function public.twax_stop(code uuid) returns boolean language plpgsql security definer set search_path = '' as $$ begin update twax.users set mail_dm = false, mail_thirds = false where mail_code = code; return found; end $$;
 revoke all on function public.twax_stop(uuid) from public;
