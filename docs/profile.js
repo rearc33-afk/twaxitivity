@@ -1,4 +1,5 @@
 // Everyone's page: bio, money, stats and games. Also the 3rds reward and the Pixel Market tab.
+import { seeThrough } from './backdrop.js';
 import { whereIs } from './around.js';
 import { api, h, act, toast, form, face, icon, ROLES, rank, plural } from './lib.js';
 export const money = (c) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: c % 100 ? 2 : 0 }).format((c || 0) / 100);
@@ -29,7 +30,7 @@ export function profilePage(app, id) {
 const PASS = 'twax-market-pass';
 export function marketTab(app) {
   const el = h('div', { class: 'market' }, h('p', { class: 'dim pad' }, 'Opening Pixel Market...')); let frame, tries = 0;
-  const enter = async () => { try { const r = await api('market_pass'); localStorage.setItem(PASS, r.token); if (!frame) { frame = h('iframe', { src: 'market/index.html', title: 'Pixel Market' }); el.replaceChildren(frame); } else frame.contentWindow.location.reload(); } catch (e) { el.replaceChildren(h('p', { class: 'note pad' }, /Unknown action/.test(e.message) ? 'Pixel Market is not set up here yet. The owner needs to run the newest setup.sql in Supabase.' : e.message)); } };
+  const enter = async () => { try { const r = await api('market_pass'); localStorage.setItem(PASS, r.token); if (!frame) { frame = h('iframe', { src: 'market/index.html', title: 'Pixel Market', onload: () => seeThrough(frame) }); el.replaceChildren(frame); } else frame.contentWindow.location.reload(); } catch (e) { el.replaceChildren(h('p', { class: 'note pad' }, /Unknown action/.test(e.message) ? 'Pixel Market is not set up here yet. The owner needs to run the newest setup.sql in Supabase.' : e.message)); } };
   const on = (e) => { if (!el.isConnected && frame) return removeEventListener('message', on); if (frame && e.source === frame.contentWindow && e.origin === location.origin && e.data === 'market-login' && ++tries < 4) enter(); }; addEventListener('message', on); enter(); return el;
 }
 export const forget = () => localStorage.removeItem(PASS);

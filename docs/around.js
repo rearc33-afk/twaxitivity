@@ -16,7 +16,7 @@ function draw() { if (!el) return; const now = Date.now(); for (const [k, t] of 
 setInterval(draw, 1000);
 
 // ---------- Pages ----------
-const KEY = (me) => 'twax.hidepage.' + me.id, PAGES = { games: 'the Games page', market: 'the Market', shop: 'the Shop', casino: 'the Casino', events: 'Events', create: 'making a game', staff: 'the Staff page' };
+const KEY = (me) => 'twax.hidepage.' + me.id, PAGES = { games: 'the Games page', market: 'the Market', shop: 'the Shop', casino: 'the Casino', vidz: 'Vidz', events: 'Events', create: 'making a game', staff: 'the Staff page' };
 export const showsPage = (me) => localStorage.getItem(KEY(me)) !== '1', setShowsPage = (me, yes) => (yes ? localStorage.removeItem(KEY(me)) : localStorage.setItem(KEY(me), '1'));
 // What others may know about where I am. Private conversations, drafts and settings are left out.
 export function myPage(a, [v, id], chatId) { if (!showsPage(a.me)) return ''; if (playing()) return ''; if (v === 'chat') return typeof chatId === 'number' ? 'chat/' + chatId : ''; if (v === 'game') return a.games.some((g) => g.id === id && g.published) ? 'game/' + id : ''; if (v === 'profile') return 'profile/' + (id || a.me.id); return PAGES[v] ? v : ''; }

@@ -7,7 +7,7 @@ import { Ears, chime, fit } from './callfx.js';
 import { Steady, iceBatch, addIce, upTo } from './steady.js';
 const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }], KIND = ['mic', 'cam', 'screen'], SLOW = 9000; // SLOW: how long a direct link may take before voices go the other way
 // A timer that keeps its pace in a hidden tab.
-function ticker(ms, fn) { let stop = () => {}; const plain = () => { const i = setInterval(fn, ms); stop = () => clearInterval(i); }; try { const u = URL.createObjectURL(new Blob([`setInterval(()=>postMessage(0),${ms})`])), w = new Worker(u); w.onmessage = fn; w.onerror = () => { w.terminate(); plain(); }; stop = () => { w.terminate(); URL.revokeObjectURL(u); }; } catch { plain(); } return () => stop(); }
+export function ticker(ms, fn) { let stop = () => {}; const plain = () => { const i = setInterval(fn, ms); stop = () => clearInterval(i); }; try { const u = URL.createObjectURL(new Blob([`setInterval(()=>postMessage(0),${ms})`])), w = new Worker(u); w.onmessage = fn; w.onerror = () => { w.terminate(); plain(); }; stop = () => { w.terminate(); URL.revokeObjectURL(u); }; } catch { plain(); } return () => stop(); }
 export class Call {
   constructor(app) { this.app = app; this.peers = new Map(); this.tracks = { mic: null, cam: null, screen: null }; this.el = h('div', { class: 'tiles' }); this.bar = h('div', { class: 'cbar' }); this.ears = new Ears(); this.big = null; new ResizeObserver(() => fit(this.el)).observe(this.el); this.voice = new Voice((d) => { const to = [...this.peers.values()].filter((p) => p.relay || p.wants).map((p) => p.id); if (to.length) this.line?.send('a', { f: this.app.me.id, to, d }); }); }
   get on() { return !!this.channel; }
