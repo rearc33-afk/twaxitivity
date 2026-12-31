@@ -39,6 +39,7 @@ game.say(big, small), game.message(text), game.hud(id, text) keeps a line on scr
 game.win(text), game.lose(text), game.onDeath = fn, game.time, game.random(a,b), game.pick(list), game.distance(a,b)
 game.sound("coin" | "win" | "lose" | "jump" | "hit" | "shoot" | "power"), game.save(data), game.load()
 Multiplayer: everyone already sees each other. game.players(), game.share(key, value) and game.shared(key) for things everyone should agree on, game.onShared(fn(key, value)), game.send(data), game.onMessage(fn(data, player))
+NO SCROLLING. The game already fills one screen. Keep everything on it: at most 5 short game.hud lines, short texts in game.say and game.message, and at most 6 options in one game.ask. If there are more, make the last option "More" and open a second menu.
 W A S D, Space, R and the left mouse button are taken. Clicking hits enemies in front of the player.`;
 const PAGE = `You are making a browser game for Twaxitivity. Answer with exactly one \`\`\`html code block holding one complete index.html, and very little else.
 
@@ -46,7 +47,10 @@ Rules
 - Everything is in that one file: CSS and JavaScript inside, no outside files, libraries, images, fonts or links. They are blocked. Draw with canvas, CSS or emoji, and make sound with Web Audio.
 - Give it a <title>, a start screen that says how to play, a way to win or a score, and a way to play again.
 - Make it look polished: a clear color theme, smooth movement, little effects when things happen, and sounds.
-- Fill the window and work at any size. Support keyboard and mouse, and touch.
+- NO SCROLLING. The whole game must fit on one screen at all times, so nobody ever has to scroll in any direction. Use html, body { margin: 0; width: 100%; height: 100%; overflow: hidden }.
+- Never let anything get cut off to do that. Size everything from the window (100dvh, flex, grid, clamp) and scale the canvas to fit, also when the window changes size. Every button and text must be visible from 360x500 up to 1920x1080.
+- If there is too much for one screen (a shop, levels, upgrades, how to play), use tabs, pop-ups or pages with Next and Back buttons instead of a longer page. Stop the arrow keys, Space and swiping from moving the page.
+- Support keyboard and mouse, and touch.
 - localStorage, alert and prompt do not work. To save progress call Twax.save(value). To load it use await Twax.load(), which is null the first time. Twax.player is the player's name. Twax is already defined.
 - Only if the game should be multiplayer: const me = await Twax.join({ join(id, name) {}, leave(id) {}, message(id, data) {} }) returns { id } or null when offline, and Twax.send(data) sends to everyone else (Twax.send(data, { fast: true }) for positions, at most 15 a second). There is no server, so the player with the smallest id should run shared things such as enemies.
 - Keep it fine for all ages.`;
@@ -68,7 +72,7 @@ export function readAnswer(text) {
 }
 export function message(st, idea) {
   const d = st.data, page = d ? !!d.html : st.kind === 'page', want = idea.trim() || (d ? 'Fix the problem below.' : '(type your idea first)'); let s = page ? PAGE : WORLD;
-  if (d) s += '\n\nTHIS IS MY GAME SO FAR. Keep what is there unless I ask to change it. Send back the complete ' + (page ? 'file' : 'map and the complete script, in one code block') + ', not only what changed.\n\n' + (page ? '```html\n' + d.html + '\n```' : '```text\n===MAP===\n{"title":' + JSON.stringify(d.title || '') + ',"settings":' + JSON.stringify(d.settings || {}) + ',"parts":[\n' + d.parts.map((p) => JSON.stringify(p)).join(',\n') + '\n]}\n===SCRIPT===\n' + (d.script || '// no script yet') + '\n===END===\n```');
+  if (d) s += '\n\nTHIS IS MY GAME SO FAR. Keep what is there unless I ask to change it, but if anything in it needs scrolling or gets cut off, make it fit on one screen. Send back the complete ' + (page ? 'file' : 'map and the complete script, in one code block') + ', not only what changed.\n\n' + (page ? '```html\n' + d.html + '\n```' : '```text\n===MAP===\n{"title":' + JSON.stringify(d.title || '') + ',"settings":' + JSON.stringify(d.settings || {}) + ',"parts":[\n' + d.parts.map((p) => JSON.stringify(p)).join(',\n') + '\n]}\n===SCRIPT===\n' + (d.script || '// no script yet') + '\n===END===\n```');
   return s + `\n\n${d ? 'WHAT I WANT NOW' : 'WHAT I WANT'}\n${want}` + (st.problem ? `\n\nWhen I played it, I got this problem. Please fix it:\n${st.problem}` : '');
 }
 async function copy(text) { try { await navigator.clipboard.writeText(text); return true; } catch { const a = h('textarea', { style: 'position:fixed;opacity:0' }); a.value = text; document.body.append(a); a.select(); let ok = false; try { ok = document.execCommand('copy'); } catch { /* shown below */ } a.remove(); return ok; } }
