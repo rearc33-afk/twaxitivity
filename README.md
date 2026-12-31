@@ -99,6 +99,7 @@ Nobody can act on someone at their own level or above.
 
 ## Good to know
 
+- **Statuses.** Member, OG, admin, head admin and owner. Head admins and the owner choose them. Admins and OGs earn 1.2x points from games, 3rds and events, head admins 1.4x and the owner 1.6x. OGs can also see members' emails and ask for a ban, but they are not staff.
 - **Safety.** Anyone with an account can join calls, except limited ones. Cameras and mics start off. On the Staff page you can set a join code, so only people you invite can make accounts, or make new members wait for approval before joining calls.
 - **Saves.** Games on the same github.io address sync by the names they save under. Add those when you add a game by link. Games made on the site sync through `Twax.save()` and `Twax.load()`.
 - **Updating games.** Open a game you made and press **Update game**. Players keep their progress, and you can undo the last update. For a game added by link, **Update game** asks for the new code. Twaxitivity then plays that code instead of the link, and **Undo last update** goes back.

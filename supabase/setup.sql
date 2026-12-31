@@ -600,7 +600,7 @@ insert into twax.settings values ('owner_code', upper(substr(replace(gen_random_
 update twax.settings set value = '' where key = 'email_domain'; -- Any email can sign up. People confirm it with a code.
 update twax.settings set value = '' where key = 'resend_key' and value like 'xkeysib-%'; -- Only Resend keys are used.
 delete from twax.settings where key = 'ai_daily';
-insert into twax.settings values ('setup_version', '15') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
+insert into twax.settings values ('setup_version', '16') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
 
 create table if not exists twax.users (
   id uuid primary key references auth.users on delete cascade,
@@ -618,6 +618,9 @@ alter table twax.users add column if not exists emoji text check (length(emoji) 
 create table if not exists twax.pics (who uuid primary key references twax.users on delete cascade, data text not null check (length(data) <= 60000));
 alter table twax.users add column if not exists bio text not null default '' check (length(bio) <= 300);
 alter table market.users add column if not exists twax uuid unique references twax.users on delete set null;
+-- OG: a member who earns more, can see emails and can ask for a ban. Not staff.
+alter table twax.users drop constraint if exists users_role_check;
+alter table twax.users add constraint users_role_check check (role in ('member', 'og', 'admin', 'head_admin', 'owner'));
 -- What each person wants emails about. mail_code lets the link in an email turn them all off.
 alter table twax.users add column if not exists far timestamptz; -- Last seen without a live connection, such as behind a filter.
 alter table twax.users add column if not exists seen timestamptz, add column if not exists mail_dm boolean not null default true, add column if not exists mail_thirds boolean not null default true, add column if not exists mail_code uuid not null default gen_random_uuid();
@@ -828,8 +831,10 @@ declare w bigint := twax.wallet(uid); begin perform market.lock(); insert into m
 create or replace function twax.worth(w bigint) returns bigint language sql stable set search_path = '' as $$
   select u.cash + coalesce((select sum(market.cash_for(c, h.units)) from market.holdings h join market.companies c on c.id = h.company_id where h.user_id = u.id), 0)::bigint from market.users u where u.id = w $$;
 -- The 3rds reward: ready 8 hours after the last claim, for 20 minutes. Claim it in time and the next one is double, up to a limit. Miss it and the next claim starts over at $100.
+-- How much more each status earns from games, 3rds and events. Not from the Casino or donations.
+create or replace function twax.bonus(role text) returns numeric language sql immutable set search_path = '' as $$ select case role when 'owner' then 1.6 when 'head_admin' then 1.4 when 'admin' then 1.2 when 'og' then 1.2 else 1 end $$;
 create or replace function twax.thirds(uid uuid) returns jsonb language sql stable set search_path = '' as $$
-  select jsonb_build_object('ready', d.last is null or d.last <= now() - interval '8 hours', 'next', d.last + interval '8 hours', 'ends', d.last + interval '8 hours 20 minutes', 'streak', k.s, 'amount', least(10000 * (2::bigint ^ least(k.s, 30))::bigint, twax.setting('thirds_max')::bigint * 100)) from (select 1) one left join twax.daily d on d.who = uid, lateral (select case when d.last > now() - interval '8 hours 20 minutes' then d.streak else 0 end as s) k $$;
+  select jsonb_build_object('ready', d.last is null or d.last <= now() - interval '8 hours', 'next', d.last + interval '8 hours', 'ends', d.last + interval '8 hours 20 minutes', 'streak', k.s, 'amount', (least(10000 * (2::bigint ^ least(k.s, 30))::bigint, twax.setting('thirds_max')::bigint * 100) * twax.bonus((select role from twax.users where id = uid)))::bigint) from (select 1) one left join twax.daily d on d.who = uid, lateral (select case when d.last > now() - interval '8 hours 20 minutes' then d.streak else 0 end as s) k $$;
 drop function if exists twax.daily_state(uuid);
 create or replace function twax.wallet_json(uid uuid) returns jsonb language sql stable set search_path = '' as $$
   select jsonb_build_object('cash', u.cash, 'worth', twax.worth(u.id), 'thirds', twax.thirds(uid)) from market.users u where u.twax = uid $$;
@@ -891,7 +896,7 @@ create or replace function twax.state(me twax.users) returns jsonb language sql 
     'calls', (select coalesce(jsonb_agg(jsonb_build_object('who', who, 'channel', channel)), '[]') from twax.calls k where seen > now() - interval '45 seconds' and (select twax.opens(me, h.access, h.owner) from twax.channels h where h.id = k.channel)),
     'dms', (select coalesce(jsonb_agg(jsonb_build_object('who', o.other, 'last', o.last, 'text', (select case when deleted then '' else left(body, 120) end from twax.dms where id = o.last), 'unread', o.last > coalesce((select d.last from twax.dm_read d where d.who = me.id and d.other = o.other), 0) and (select author from twax.dms where id = o.last) <> me.id) order by o.last desc), '[]') from (select case when lo = me.id then hi else lo end as other, max(id) as last from twax.dms where me.id in (lo, hi) group by 1) o join twax.users u on u.id = o.other and not u.banned),
     'blocked', (select coalesce(jsonb_agg(blocked), '[]') from twax.blocks where who = me.id),
-    'gameCost', twax.setting('game_cost')::int, 'emails', twax.mails_on(), 'emailsAll', twax.mails_all(), 'thirdsMax', twax.setting('thirds_max')::int, 'playCap', twax.setting('play_cap')::int, 'casino', twax.setting('casino') = 'on', 'vidz', twax.setting('vidz') = 'on', 'liveChat', true,
+    'gameCost', twax.setting('game_cost')::int, 'emails', twax.mails_on(), 'emailsAll', twax.mails_all(), 'thirdsMax', twax.setting('thirds_max')::int, 'playCap', twax.setting('play_cap')::int, 'casino', twax.setting('casino') = 'on', 'vidz', twax.setting('vidz') = 'on', 'liveChat', true, 'ogs', true,
     'adPrice', twax.setting('ad_price')::int, 'adHours', twax.setting('ad_hours')::int, 'ads', (select coalesce(jsonb_agg(jsonb_build_object('game', a.game, 'who', a.who, 'until', a.until) order by a.at), '[]') from twax.ads a join twax.games g on g.id = a.game and g.published and not g.removed join twax.users u on u.id = a.who and not u.banned where a.until > now()),
     'lives', (select coalesce(jsonb_agg(jsonb_build_object('who', l.who, 'title', l.title, 'at', l.at) order by l.at), '[]') from twax.lives l join twax.users u on u.id = l.who and not u.banned where l.seen > now() - interval '45 seconds'),
     'events', (select coalesce(jsonb_agg(jsonb_build_object('id', e.id, 'title', e.title, 'about', e.about, 'channel', e.channel, 'starts', e.starts, 'mins', e.mins, 'by', e.by_who, 'staff', h.access > 0, 'going', (select coalesce(jsonb_agg(a.who), '[]') from twax.answers a join twax.users u on u.id = a.who and not u.banned where a.event = e.id and a.going), 'mine', (select a.going from twax.answers a where a.event = e.id and a.who = me.id), 'paid', exists (select 1 from twax.attended d where d.event = e.id and d.who = me.id)) order by e.starts), '[]') from twax.events e join twax.channels h on h.id = e.channel where e.starts + e.mins * interval '1 minute' > now() and twax.opens(me, h.access, h.owner)),
@@ -1089,8 +1094,8 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
   when 'delete_me' then perform twax.need(me.role <> 'owner', 'The owner account can''t be deleted here.'); perform twax.drop_from_call(me.id); update market.users set frozen = true, username = 'left_' || id where twax = me.id; delete from market.sessions where user_id in (select id from market.users where twax = me.id); delete from auth.users where id = me.id; perform twax.poke('twax:all', 'people');
 
   -- Profiles and money
-  -- One person's email, for staff only, and never of someone above them.
-  when 'email_of' then perform twax.need(lvl >= 1, 'Only admins can see emails.'); perform twax.need(t.id is not null, 'Pick a person.'); perform twax.need(twax.rank(t.role) <= lvl, 'You can''t see the email of someone above your level.'); return jsonb_build_object('email', (select email from auth.users where id = t.id));
+  -- One person's email, for staff and OGs only, and never of someone above them.
+  when 'email_of' then perform twax.need(lvl >= 1 or me.role = 'og', 'Only admins and OGs can see emails.'); perform twax.need(t.id is not null, 'Pick a person.'); perform twax.need(twax.rank(t.role) <= lvl, 'You can''t see the email of someone above your level.'); return jsonb_build_object('email', (select email from auth.users where id = t.id));
   when 'page' then if t.id is null then t := me; end if; perform twax.need(not t.banned, 'That person is banned.'); perform twax.wallet(t.id); return twax.page(t);
   when 'bio' then update twax.users set bio = twax.words(b, 'text', 0, 300, 'Your bio') where id = me.id;
   when 'thirds', 'daily' then
@@ -1099,14 +1104,14 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
   when 'earn' then -- Points from playing one of Twaxitivity's own games: at most 1 a second of play, 150 at once, and a limit every 24 hours.
     perform twax.need(g.pays, 'That game doesn''t pay points.'); select last into at_time from twax.plays where who = me.id and game = g.id; perform twax.need(at_time > now() - interval '6 hours', 'Start the game first.'); perform pg_advisory_xact_lock(771, hashtext(me.id::text)); i := (b ->> 'points')::numeric; perform twax.need(i between 1 and 1000, 'That is not a score.');
     insert into twax.earned (who, last) values (me.id, at_time) on conflict (who) do update set start = case when twax.earned.start < now() - interval '24 hours' then now() else twax.earned.start end, total = case when twax.earned.start < now() - interval '24 hours' then 0 else twax.earned.total end, last = greatest(twax.earned.last, at_time);
-    select least(i, 150, floor(extract(epoch from now() - e.last))::bigint, twax.setting('play_cap')::bigint - e.total) into i from twax.earned e where who = me.id; i := greatest(i, 0); if i > 0 then update twax.earned set total = total + i, last = now() where who = me.id; perform twax.reward(me.id, (i * 100 * twax.boost(me.id))::bigint, 'Playing ' || g.title); end if;
-    return jsonb_build_object('got', i, 'full', (select total >= twax.setting('play_cap')::int from twax.earned where who = me.id), 'cash', (select cash from market.users where twax = me.id));
+    select least(i, 150, floor(extract(epoch from now() - e.last))::bigint, twax.setting('play_cap')::bigint - e.total) into i from twax.earned e where who = me.id; i := greatest(i, 0); if i > 0 then update twax.earned set total = total + i, last = now() where who = me.id; perform twax.reward(me.id, (i * 100 * twax.boost(me.id) * twax.bonus(me.role))::bigint, 'Playing ' || g.title); end if;
+    return jsonb_build_object('got', i, 'paid', i * twax.boost(me.id) * twax.bonus(me.role), 'full', (select total >= twax.setting('play_cap')::int from twax.earned where who = me.id), 'cash', (select cash from market.users where twax = me.id));
   when 'mail_prefs' then update twax.users set mail_dm = coalesce((b ->> 'dm')::boolean, mail_dm), mail_thirds = coalesce((b ->> 'thirds')::boolean, mail_thirds) where id = me.id;
   when 'market_pass' then i := twax.wallet(me.id); perform twax.need(not (select frozen from market.users where id = i), 'Your market account is frozen. Ask the owner about it.'); delete from market.sessions where user_id = i and expires < market.now_ms() + 29 * 86400000::bigint; return market.start_session(i);
   when 'event_claim' then -- Paid for turning up: being in the call, or writing in the chat, while the event is on.
     select e.* into ev from twax.events e join twax.channels h on h.id = e.channel where e.id = (b ->> 'event')::bigint and e.starts <= now() and e.starts + e.mins * interval '1 minute' > now() and twax.opens(me, h.access, h.owner); perform twax.need(ev.id is not null, 'That event is not on right now.');
     select * into c from twax.channels where id = ev.channel; perform twax.need(case when c.kind = 'call' then exists (select 1 from twax.calls where who = me.id and channel = c.id and seen > now() - interval '45 seconds') else exists (select 1 from twax.messages where author = me.id and channel = c.id and at >= ev.starts) end, case when c.kind = 'call' then 'Join the call first.' else 'Say something in the chat first.' end);
-    perform pg_advisory_xact_lock(771, hashtext(me.id::text)); perform twax.need(not exists (select 1 from twax.attended where who = me.id and event = ev.id), 'You already got paid for this event.'); i := case when (select count(*) from twax.attended where who = me.id and at > now() - interval '20 hours') < 3 then 15000 else 0 end;
+    perform pg_advisory_xact_lock(771, hashtext(me.id::text)); perform twax.need(not exists (select 1 from twax.attended where who = me.id and event = ev.id), 'You already got paid for this event.'); i := case when (select count(*) from twax.attended where who = me.id and at > now() - interval '20 hours') < 3 then (15000 * twax.bonus(me.role))::bigint else 0 end;
     insert into twax.attended (who, event) values (me.id, ev.id); insert into twax.answers (event, who, going) values (ev.id, me.id, true) on conflict (event, who) do update set going = true; if i > 0 then perform twax.reward(me.id, i, 'Joined the event ' || ev.title); end if; perform twax.poke('twax:all', 'events'); return jsonb_build_object('got', i);
 
   -- Chat
@@ -1190,15 +1195,16 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
 
   -- Moderation
   when 'role' then
-    v := b ->> 'role'; perform twax.need(v in ('member', 'admin', 'head_admin'), 'Pick a status.'); perform twax.need(lvl >= 2, 'Only head admins and the owner can change someone''s status.'); perform twax.need(twax.rank(t.role) < lvl, 'You can''t change the status of head admins or the owner.');
-    perform twax.need(twax.rank(v) < lvl, 'Only the owner can make head admins.'); update twax.users set role = v, approved = approved or twax.rank(v) > 0 where id = t.id;
-    select * into t from twax.users where id = t.id; if exists (select 1 from twax.calls q join twax.channels h on h.id = q.channel where q.who = t.id and not twax.opens(t, h.access, h.owner)) then perform twax.drop_from_call(t.id); end if; perform twax.note(me.name, 'made ' || t.name || ' ' || case v when 'member' then 'a member' when 'admin' then 'an admin' else 'a head admin' end); perform twax.poke('twax:all', 'people');
+    v := b ->> 'role'; perform twax.need(v in ('member', 'og', 'admin', 'head_admin'), 'Pick a status.'); perform twax.need(lvl >= 2, 'Only head admins and the owner can change someone''s status.'); perform twax.need(twax.rank(t.role) < lvl, 'You can''t change the status of head admins or the owner.');
+    perform twax.need(twax.rank(v) < lvl, 'Only the owner can make head admins.'); update twax.users set role = v, approved = approved or v <> 'member' where id = t.id;
+    select * into t from twax.users where id = t.id; if exists (select 1 from twax.calls q join twax.channels h on h.id = q.channel where q.who = t.id and not twax.opens(t, h.access, h.owner)) then perform twax.drop_from_call(t.id); end if; perform twax.note(me.name, 'made ' || t.name || ' ' || case v when 'member' then 'a member' when 'og' then 'an OG' when 'admin' then 'an admin' else 'a head admin' end); perform twax.poke('twax:all', 'people');
   when 'mute' then
     perform twax.need(lvl >= 2 and twax.rank(t.role) < lvl, 'You can''t mute that person.'); i := least(greatest(coalesce((b ->> 'minutes')::int, 10), 0), 10080); update twax.users set muted_until = case when i = 0 then null else now() + i * interval '1 minute' end where id = t.id; perform twax.note(me.name, case when i = 0 then 'unmuted ' || t.name else 'muted ' || t.name || ' for ' || i || ' minutes' end); perform twax.poke('twax:all', 'people');
   when 'ban' then perform twax.ban(me, t, twax.words(b, 'reason', 3, 300, 'The reason'));
   when 'unban' then perform twax.need(lvl >= 2, 'Only head admins and the owner can unban.'); update twax.users set banned = false, ban_reason = null where id = t.id; update market.users set frozen = false where twax = t.id; perform twax.note(me.name, 'unbanned ' || t.name); perform twax.poke('twax:all', 'people');
   when 'request' then
-    v := case when lvl >= 1 then 'ban' else 'report' end; perform twax.need(t.id <> me.id and t.role <> 'owner', 'You can''t report that person.'); perform twax.need((select count(*) from twax.requests where by_who = me.id and at > now() - interval '1 hour') < 10, 'You have sent a lot of these. Try again in an hour.');
+    v := case when lvl >= 1 or me.role = 'og' then 'ban' else 'report' end; -- Admins and OGs ask for a ban, everyone else can only report.
+    perform twax.need(t.id <> me.id and t.role <> 'owner', 'You can''t report that person.'); perform twax.need((select count(*) from twax.requests where by_who = me.id and at > now() - interval '1 hour') < 10, 'You have sent a lot of these. Try again in an hour.');
     insert into twax.requests (target, by_who, kind, reason) values (t.id, me.id, v, twax.words(b, 'reason', 3, 300, 'The reason')); perform twax.poke('twax:staff', 'requests');
   when 'decide' then
     perform twax.need(lvl >= 2, 'Only head admins and the owner can decide.'); select u.* into t from twax.requests r join twax.users u on u.id = r.target where r.id = (b ->> 'id')::bigint and r.status = 'open'; perform twax.need(t.id is not null, 'Someone already handled that.'); select reason into w from twax.requests where id = (b ->> 'id')::bigint;
