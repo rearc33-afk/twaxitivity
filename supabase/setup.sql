@@ -600,7 +600,7 @@ insert into twax.settings values ('owner_code', upper(substr(replace(gen_random_
 update twax.settings set value = '' where key = 'email_domain'; -- Any email can sign up. People confirm it with a code.
 update twax.settings set value = '' where key = 'resend_key' and value like 'xkeysib-%'; -- Only Resend keys are used.
 delete from twax.settings where key = 'ai_daily';
-insert into twax.settings values ('setup_version', '17') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
+insert into twax.settings values ('setup_version', '18') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
 
 create table if not exists twax.users (
   id uuid primary key references auth.users on delete cascade,
@@ -892,8 +892,15 @@ create table if not exists twax.pass_sales (pass bigint not null references twax
 create table if not exists twax.playtime (who uuid not null references twax.users on delete cascade, game uuid not null references twax.games on delete cascade, secs bigint not null default 0, day date not null default current_date, today int not null default 0, primary key (who, game));
 create table if not exists twax.beats (who uuid primary key references twax.users on delete cascade, game uuid not null references twax.games on delete cascade, last timestamptz not null default now());
 revoke all on twax.passes, twax.pass_sales, twax.playtime, twax.beats from public, anon, authenticated;
--- Who earns from a game: whoever made it. The owner earns from games they added by link, but not from Twaxitivity's own.
-create or replace function twax.maker(g twax.games) returns uuid language sql stable set search_path = '' as $$ select coalesce(g.author, case when not g.pays then (select id from twax.users where role = 'owner' limit 1) end) $$;
+-- Who earns from a game: whoever made it. The owner earns from games they added by link, and from Car Slingers, Block Duel and Cloud Machine, but not from Twaxitivity's other games.
+create or replace function twax.maker(g twax.games) returns uuid language sql stable set search_path = '' as $$ select coalesce(g.author, case when not g.pays or g.url ~ '^https://rearc33-afk\.github\.io/twaxitivity/play/(cars|duel|cloud)\.html$' then (select id from twax.users where role = 'owner' limit 1) end) $$;
+-- Gamepasses that are built into the owner's games. The games know them by these names. A price that was changed later stays.
+insert into twax.passes (game, name, about, icon, price, pos) select g.id, v.name, v.about, v.icon, v.price, v.pos from (values
+  ('light-finger/', 'Double Money', 'Twice the cash from every job you get away with.', '💰', 300, 1),
+  ('light-finger/', 'Double XP', 'Twice the XP from every job, so you level up faster.', '⚡', 300, 2),
+  ('twaxitivity/play/cars.html', '2x Car Points', 'Every hit gives 2 car points, so you unlock cars twice as fast.', '✌️', 400, 1),
+  ('twaxitivity/play/cars.html', 'Dragon Wagon', 'A special car. Its power sends ten cars flying in every direction.', '🐉', 600, 2)) v(url, name, about, icon, price, pos)
+  join twax.games g on g.url = 'https://rearc33-afk.github.io/' || v.url and g.author is null and not g.removed on conflict (game, lower(name)) do nothing;
 create or replace function twax.game_json(g twax.games) returns jsonb language sql stable set search_path = '' as $$
   select jsonb_build_object('id', g.id, 'title', g.title, 'about', g.about, 'icon', g.icon, 'color', g.color, 'url', g.url, 'image', g.image, 'keys', g.save_keys, 'author', g.author, 'published', g.published, 'plays', g.plays, 'at', g.at, 'updated', g.updated, 'news', g.news, 'pays', g.pays, 'paid', g.paid, 'studio', coalesce(g.html like '<!--TWAX STUDIO-->%', false), 'undo', g.old_html is not null or g.code is not null, 'coded', g.code is not null, 'pic', g.pic) $$;
 
@@ -907,7 +914,7 @@ create or replace function twax.state(me twax.users) returns jsonb language sql 
     'calls', (select coalesce(jsonb_agg(jsonb_build_object('who', who, 'channel', channel)), '[]') from twax.calls k where seen > now() - interval '45 seconds' and (select twax.opens(me, h.access, h.owner) from twax.channels h where h.id = k.channel)),
     'dms', (select coalesce(jsonb_agg(jsonb_build_object('who', o.other, 'last', o.last, 'text', (select case when deleted then '' else left(body, 120) end from twax.dms where id = o.last), 'unread', o.last > coalesce((select d.last from twax.dm_read d where d.who = me.id and d.other = o.other), 0) and (select author from twax.dms where id = o.last) <> me.id) order by o.last desc), '[]') from (select case when lo = me.id then hi else lo end as other, max(id) as last from twax.dms where me.id in (lo, hi) group by 1) o join twax.users u on u.id = o.other and not u.banned),
     'blocked', (select coalesce(jsonb_agg(blocked), '[]') from twax.blocks where who = me.id),
-    'gameCost', twax.setting('game_cost')::int, 'emails', twax.mails_on(), 'emailsAll', twax.mails_all(), 'thirdsMax', twax.setting('thirds_max')::int, 'playCap', twax.setting('play_cap')::int, 'casino', twax.setting('casino') = 'on', 'vidz', twax.setting('vidz') = 'on', 'liveChat', true, 'ogs', true, 'passes', true,
+    'gameCost', twax.setting('game_cost')::int, 'emails', twax.mails_on(), 'emailsAll', twax.mails_all(), 'thirdsMax', twax.setting('thirds_max')::int, 'playCap', twax.setting('play_cap')::int, 'casino', twax.setting('casino') = 'on', 'vidz', twax.setting('vidz') = 'on', 'liveChat', true, 'ogs', true, 'passes', true, 'vidPay', true,
     'adPrice', twax.setting('ad_price')::int, 'adHours', twax.setting('ad_hours')::int, 'ads', (select coalesce(jsonb_agg(jsonb_build_object('game', a.game, 'who', a.who, 'until', a.until) order by a.at), '[]') from twax.ads a join twax.games g on g.id = a.game and g.published and not g.removed join twax.users u on u.id = a.who and not u.banned where a.until > now()),
     'lives', (select coalesce(jsonb_agg(jsonb_build_object('who', l.who, 'title', l.title, 'at', l.at) order by l.at), '[]') from twax.lives l join twax.users u on u.id = l.who and not u.banned where l.seen > now() - interval '45 seconds'),
     'events', (select coalesce(jsonb_agg(jsonb_build_object('id', e.id, 'title', e.title, 'about', e.about, 'channel', e.channel, 'starts', e.starts, 'mins', e.mins, 'by', e.by_who, 'staff', h.access > 0, 'going', (select coalesce(jsonb_agg(a.who), '[]') from twax.answers a join twax.users u on u.id = a.who and not u.banned where a.event = e.id and a.going), 'mine', (select a.going from twax.answers a where a.event = e.id and a.who = me.id), 'paid', exists (select 1 from twax.attended d where d.event = e.id and d.who = me.id)) order by e.starts), '[]') from twax.events e join twax.channels h on h.id = e.channel where e.starts + e.mins * interval '1 minute' > now() and twax.opens(me, h.access, h.owner)),
@@ -1045,8 +1052,9 @@ declare g text := b ->> 'g'; mv text := coalesce(b ->> 'move', ''); bet int := c
   delete from twax.casino_hands where who = me.id and game = g; insert into twax.casino_bets (who, game, bet, win) values (me.id, g, bet, win); if win > 0 then perform twax.reward(me.id, win * 100::bigint, 'Casino: ' || bnk || ' win'); end if;
   return twax.casino_json(me) || jsonb_build_object('r', r || jsonb_build_object('win', win, 'bet', bet)); end $$;
 
+alter table twax.vid_seen add column if not exists times int not null default 1; -- How often someone opened a video. Stops at 3.
 create or replace function twax.vid_json(me twax.users, v twax.vids) returns jsonb language sql stable set search_path = '' as $$
-  select jsonb_build_object('id', v.id, 'author', v.author, 'title', v.title, 'about', v.about, 'path', v.path, 'thumb', v.thumb, 'secs', v.secs, 'at', v.at, 'views', count(*), 'likes', count(*) filter (where s.liked), 'mine', coalesce(bool_or(s.liked) filter (where s.who = me.id), false)) from (select 1) one left join twax.vid_seen s on s.vid = v.id $$;
+  select jsonb_build_object('id', v.id, 'author', v.author, 'title', v.title, 'about', v.about, 'path', v.path, 'thumb', v.thumb, 'secs', v.secs, 'at', v.at, 'views', coalesce(sum(s.times) filter (where s.who <> v.author), 0), 'likes', count(*) filter (where s.liked), 'mine', coalesce(bool_or(s.liked) filter (where s.who = me.id), false)) from (select 1) one left join twax.vid_seen s on s.vid = v.id $$;
 create or replace function twax.live_msg(c twax.live_chat) returns jsonb language sql stable set search_path = '' as $$ select jsonb_build_object('id', c.id, 'who', c.who, 'name', (select name from twax.users where id = c.who), 'text', c.body, 'points', c.points, 'at', c.at) $$;
 create or replace function twax.vidz(me twax.users, action text, b jsonb) returns jsonb language plpgsql set search_path = '' as $$
 declare lvl int := twax.rank(me.role); v twax.vids; p text; n bigint; t text; o jsonb := '[]'; hst twax.users; c twax.live_chat; begin
@@ -1065,8 +1073,9 @@ declare lvl int := twax.rank(me.role); v twax.vids; p text; n bigint; t text; o 
     perform twax.need((select coalesce(sum(size), 0) from twax.vids) + n < 900000000, 'Twaxitivity is out of room for videos. Someone has to delete an old one first.');
     t := coalesce(b ->> 'thumb', ''); perform twax.need(t = '' or (t ~ '^data:image/(jpeg|webp);base64,[A-Za-z0-9+/=]+$' and length(t) < 40000), 'That picture can''t be used.');
     insert into twax.vids (author, title, about, path, thumb, secs, size) values (me.id, twax.words(b, 'title', 2, 60, 'The title'), twax.words(b, 'about', 0, 300, 'The description'), p, t, least(600, greatest(1, (b ->> 'secs')::int)), n) returning * into v; perform twax.poke('twax:all', 'vidz'); return twax.vid_json(me, v);
-  when 'vid_view' then insert into twax.vid_seen (vid, who) values (v.id, me.id) on conflict do nothing; return twax.vid_json(me, v);
-  when 'vid_like' then insert into twax.vid_seen (vid, who, liked) values (v.id, me.id, (b ->> 'on')::boolean) on conflict (vid, who) do update set liked = excluded.liked; return twax.vid_json(me, v);
+  when 'vid_view' then -- Opening a video is a view. Each one pays its maker 20 points, up to 3 times for each person. Your own don't count.
+    if v.author <> me.id then insert into twax.vid_seen (vid, who) values (v.id, me.id) on conflict (vid, who) do update set times = twax.vid_seen.times + 1 where twax.vid_seen.times < 3 returning times into n; if n > 0 then perform twax.reward(v.author, 2000, 'Someone watched ' || v.title); end if; end if; return twax.vid_json(me, v);
+  when 'vid_like' then insert into twax.vid_seen (vid, who, liked, times) values (v.id, me.id, (b ->> 'on')::boolean, 0) on conflict (vid, who) do update set liked = excluded.liked; return twax.vid_json(me, v);
   when 'vid_delete' then perform twax.need(v.author = me.id or lvl >= 1, 'You can''t delete that.'); delete from twax.vids where id = v.id; if v.author <> me.id then perform twax.note(me.name, 'deleted a video by ' || (select name from twax.users where id = v.author) || ': ' || v.title); end if; perform twax.poke('twax:all', 'vidz'); return jsonb_build_object('path', v.path);
   -- Chat and donations on a stream. Only the database can write to its channel, so names and amounts are always real.
   when 'live_log' then return (select coalesce(jsonb_agg(twax.live_msg(q) order by q.id), '[]') from (select * from twax.live_chat where host = (b ->> 'host')::uuid order by id desc limit 60) q);
