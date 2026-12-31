@@ -13,7 +13,7 @@ Twaxitivity has its own Supabase project, set in `docs/config.js`. To use anothe
 
 ## Games that come with it
 
-`docs/play` has Car Slingers, Skyline Obby, Block Duel, Sky Strike, Corner Store, Drip Kart, Drip Defense, Paint Panic, Bomb Tag, Disaster Island, Drip Golf, Deep Catch, Space Suspects and Cloud Machine. All but the first and last share `engine.js`, a small 3D engine. They run in the same sandbox as player-made games. `party.js` is the shared multiplayer for Paint Panic, Bomb Tag, Disaster Island and Space Suspects (which has lobbies and no bots): one player's browser is the host, and another takes over if they leave or hide the tab.
+`docs/play` has Car Slingers, Skyline Obby, Block Duel, Sky Strike, Corner Store, Drip Kart, Drip Defense, Paint Panic, Bomb Tag, Disaster Island, Drip Golf, Deep Catch, Space Suspects, Snowfall Post and Cloud Machine. Car Slingers and Cloud Machine stand alone, Snowfall Post uses `three.js` (parts of three.js, MIT license), and the rest share `engine.js`, a small 3D engine. They run in the same sandbox as player-made games. `party.js` is the shared multiplayer for Paint Panic, Bomb Tag, Disaster Island and Space Suspects (which has lobbies and no bots): one player's browser is the host, and another takes over if they leave or hide the tab.
 
 New games are also listed in `docs/games.js`, so they work as soon as the site is updated, multiplayer included. Points and progress saved to accounts start after `supabase/setup.sql` is run.
 
