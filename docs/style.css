@@ -131,3 +131,7 @@ main.v-chat~.mini{bottom:92px}@media(max-width:720px){main.v-chat~.mini{bottom:1
 .pmail{display:flex;gap:10px;align-items:center;flex-wrap:wrap;overflow-wrap:anywhere}
 .savedby{color:#63d69b;font-weight:600;font-size:14px;pointer-events:none}
 .opening{min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;text-align:center}.whereis{display:contents}
+.dotted.big::after,.dotted.huge::after{width:18px;height:18px;right:-4px;bottom:-4px;border-width:4px;border-color:var(--card)}.dotted.huge::after{width:22px;height:22px;border-color:var(--bg)}.dotted.big,.dotted.huge{justify-self:start;align-self:start}#box .person .dotted::after{border-color:var(--card)}
+.ondot{width:9px;height:9px;border-radius:50%;background:#23a55a;flex:none}.only-p{display:none;align-items:center;gap:7px}.ppl2{display:grid;gap:2px;max-height:60vh;overflow:auto}.ppl2 h2{font-size:14px;color:var(--dim);padding:12px 8px 4px}
+@media(max-width:1000px){.only-p{display:inline-flex}}
+@media(max-width:720px){.only-p .wide{display:none}}

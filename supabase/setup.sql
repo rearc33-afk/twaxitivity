@@ -600,7 +600,7 @@ insert into twax.settings values ('owner_code', upper(substr(replace(gen_random_
 update twax.settings set value = '' where key = 'email_domain'; -- Any email can sign up. People confirm it with a code.
 update twax.settings set value = '' where key = 'resend_key' and value like 'xkeysib-%'; -- Only Resend keys are used.
 delete from twax.settings where key = 'ai_daily';
-insert into twax.settings values ('setup_version', '11') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
+insert into twax.settings values ('setup_version', '12') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
 
 create table if not exists twax.users (
   id uuid primary key references auth.users on delete cascade,
@@ -619,6 +619,7 @@ create table if not exists twax.pics (who uuid primary key references twax.users
 alter table twax.users add column if not exists bio text not null default '' check (length(bio) <= 300);
 alter table market.users add column if not exists twax uuid unique references twax.users on delete set null;
 -- What each person wants emails about. mail_code lets the link in an email turn them all off.
+alter table twax.users add column if not exists far timestamptz; -- Last seen without a live connection, such as behind a filter.
 alter table twax.users add column if not exists seen timestamptz, add column if not exists mail_dm boolean not null default true, add column if not exists mail_thirds boolean not null default true, add column if not exists mail_code uuid not null default gen_random_uuid();
 create table if not exists twax.mails (id bigint generated always as identity primary key, who uuid references twax.users on delete cascade, kind text not null, about uuid, at timestamptz not null default now(), req bigint);
 create index if not exists mails_at on twax.mails (at);
@@ -1057,8 +1058,9 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
   if b ? 'game' then select * into g from twax.games where id = (b ->> 'game')::uuid and not removed; perform twax.need(g.id is not null and (g.published or g.author = me.id), 'That game is no longer here.'); end if;
   if b ? 'channel' then select * into c from twax.channels where id = (b ->> 'channel')::bigint; perform twax.need(c.id is not null, 'That channel is gone.'); perform twax.need(action in ('call_beat', 'call_leave') or twax.opens(me, c.access, c.owner), 'You can''t open that channel.'); end if;
   case action
-  when 'state' then if me.seen is null or me.seen < now() - interval '1 minute' then update twax.users set seen = now() where id = me.id; end if; perform twax.wallet(me.id); perform twax.remind(); perform twax.mail_thirds(); j := twax.state(me); v := md5(j::text); -- When nothing changed since last time, say so instead of sending it all again.
-    return case when b ->> 'have' = v then '{"same": true}'::jsonb else j || jsonb_build_object('mark', v) end;
+  when 'state' then if me.seen is null or me.seen < now() - interval '25 seconds' or ((b ->> 'far')::boolean and (me.far is null or me.far < now() - interval '25 seconds')) then update twax.users set seen = now(), far = case when (b ->> 'far')::boolean then now() end where id = me.id; end if; perform twax.wallet(me.id); perform twax.remind(); perform twax.mail_thirds(); j := twax.state(me); v := md5(j::text); -- When nothing changed since last time, say so instead of sending it all again.
+    -- A backup for who is online. Normally only the people without a live connection, and everyone for someone who has none.
+    return case when b ->> 'have' = v then '{"same": true}'::jsonb else j || jsonb_build_object('mark', v) end || jsonb_build_object('on', (select coalesce(jsonb_agg(id), '[]') from twax.users where not banned and case when (b ->> 'far')::boolean then seen else far end > now() - interval '70 seconds'));
   when 'profile' then
     v := twax.words(b, 'name', 3, 18, 'Your username'); perform twax.need(v ~ '^\w+$', 'Usernames can use letters, numbers and _ only.'); perform twax.need(not exists (select 1 from twax.users where lower(name) = lower(v) and id <> me.id), 'That username is taken.');
     perform twax.need(coalesce(b ->> 'color', '') ~ '^#[0-9a-f]{6}$', 'Pick a color.'); update twax.users set name = v, color = b ->> 'color', bio = case when b ? 'bio' then twax.words(b, 'bio', 0, 300, 'Your bio') else bio end where id = me.id; update market.users set username = twax.market_name(me.id, v) where twax = me.id; perform twax.poke('twax:all', 'people');
