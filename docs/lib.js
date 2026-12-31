@@ -28,6 +28,11 @@ export function form(title, fields, go, fn, note) {
 }
 export const field = ([name, label, o = {}]) => h('label', { class: 'field' }, h('span', {}, label), o.area ? h('textarea', { name, rows: o.area, maxlength: o.max, required: o.req }, o.value || '') : o.pick ? h('select', { name }, o.pick.map(([v, t]) => h('option', { value: v, selected: v === o.value }, t))) : h('input', { name, type: o.type || 'text', value: o.value, maxlength: o.max, minlength: o.min, required: o.req, placeholder: o.ph, autocomplete: o.auto || 'off' }), o.hint && h('small', { class: 'dim' }, o.hint));
 export const confirmBox = (q, yes, fn) => box(h('h2', {}, q), h('div', { class: 'row' }, h('button', { class: 'btn bad', onclick: act(async () => { await fn(); shut(); }) }, yes), h('button', { class: 'btn', onclick: shut }, 'Cancel')));
+// Someone's email with a copy button, for staff. It is asked for one person at a time. Empty when this person may not see it.
+export function emailLine(me, p) {
+  const el = h('p', { class: 'pmail', hidden: true }); if (rank(me.role) < 1 || p.id === me.id || rank(p.role) > rank(me.role)) return el;
+  api('email_of', { user: p.id }).then(({ email }) => { if (!email) return; el.replaceChildren(h('span', {}, email), h('button', { type: 'button', class: 'btn small', onclick: async () => { try { await navigator.clipboard.writeText(email); toast('Email copied.'); } catch { toast(email); } } }, 'Copy')); el.hidden = false; }).catch(() => {}); return el; // Older databases don't know this yet.
+}
 export const plural = (n, w) => `${Number(n).toLocaleString('en-US')} ${w}${n === 1 ? '' : 's'}`;
 export const ROLES = { owner: 'Owner', head_admin: 'Head admin', admin: 'Admin', member: 'Member' }, rank = (r) => ({ owner: 3, head_admin: 2, admin: 1 }[r] || 0);
 export const ACCESS = ['Everyone', 'Admins and up', 'Head admins and up'];

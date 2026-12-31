@@ -600,7 +600,7 @@ insert into twax.settings values ('owner_code', upper(substr(replace(gen_random_
 update twax.settings set value = '' where key = 'email_domain'; -- Any email can sign up. People confirm it with a code.
 update twax.settings set value = '' where key = 'resend_key' and value like 'xkeysib-%'; -- Only Resend keys are used.
 delete from twax.settings where key = 'ai_daily';
-insert into twax.settings values ('setup_version', '10') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
+insert into twax.settings values ('setup_version', '11') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
 
 create table if not exists twax.users (
   id uuid primary key references auth.users on delete cascade,
@@ -1072,6 +1072,8 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
   when 'delete_me' then perform twax.need(me.role <> 'owner', 'The owner account can''t be deleted here.'); perform twax.drop_from_call(me.id); update market.users set frozen = true, username = 'left_' || id where twax = me.id; delete from market.sessions where user_id in (select id from market.users where twax = me.id); delete from auth.users where id = me.id; perform twax.poke('twax:all', 'people');
 
   -- Profiles and money
+  -- One person's email, for staff only, and never of someone above them.
+  when 'email_of' then perform twax.need(lvl >= 1, 'Only admins can see emails.'); perform twax.need(t.id is not null, 'Pick a person.'); perform twax.need(twax.rank(t.role) <= lvl, 'You can''t see the email of someone above your level.'); return jsonb_build_object('email', (select email from auth.users where id = t.id));
   when 'page' then if t.id is null then t := me; end if; perform twax.need(not t.banned, 'That person is banned.'); perform twax.wallet(t.id); return twax.page(t);
   when 'bio' then update twax.users set bio = twax.words(b, 'text', 0, 300, 'Your bio') where id = me.id;
   when 'thirds', 'daily' then
