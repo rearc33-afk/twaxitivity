@@ -6,7 +6,7 @@ import { read, outside, tidy } from './import.js';
 import { joinParts } from './node.js';
 import { pts } from './shop.js';
 import { thumbField } from './thumb.js';
-const PHONE = matchMedia('(pointer:coarse)').matches;
+const PHONE = matchMedia('(pointer:coarse)').matches || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
 const AIS = [['ChatGPT', 'https://chatgpt.com/'], ['Gemini', 'https://gemini.google.com/app'], ['Claude', 'https://claude.ai/new']];
 const WORLD = `You are helping me make a 3D game for Twaxitivity. It already has the player, camera, physics, enemies, coins, health, online multiplayer and all the drawing. You only write two things: a MAP and a SCRIPT.
 
@@ -53,8 +53,8 @@ Rules
 - NO SCROLLING. The whole game must fit on one screen at all times, so nobody ever has to scroll in any direction. Use html, body { margin: 0; width: 100%; height: 100%; overflow: hidden }.
 - Never let anything get cut off to do that. Size everything from the window (100dvh, flex, grid, clamp) and scale the canvas to fit, also when the window changes size. Every button and text must be visible from 360x500 up to 1920x1080.
 - If there is too much for one screen (a shop, levels, upgrades, how to play), use tabs, pop-ups or pages with Next and Back buttons instead of a longer page. Stop the arrow keys, Space and swiping from moving the page.
-- MOBILE VERSION. Also make a mobile version with mobile controls, in this same file. When matchMedia('(pointer:coarse)').matches, show touch controls: a joystick or arrow buttons for the left thumb, and big round buttons (at least 56px) for the right thumb for every other key, such as jump, shoot, use and pause. For games without walking, use taps, drags and swipes instead.
-- The mobile version must be fully playable with only fingers, upright and sideways, with two fingers at once. Use pointer events, touch-action: none and user-select: none on the game, and never need hover, right click or a keyboard. Keep the buttons off important things, make text at least 14px, and explain the touch controls on the start screen.
+- MOBILE VERSION. Also make a mobile version with mobile controls, in this same file. It has to feel good on phones and on iPads. Turn it on with matchMedia('(pointer:coarse)').matches || navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform), because an iPad says it is a Mac. Then show touch controls: a joystick or arrow buttons for the left thumb, and big round buttons (at least 56px) for the right thumb for every other key, such as jump, shoot, use and pause. For games without walking, use taps, drags and swipes instead.
+- The mobile version must be fully playable with only fingers, upright and sideways, with two fingers at once. Use pointer events, touch-action: none and user-select: none on the game, and never need hover, right click or a keyboard. Make the buttons bigger on tablets and keep them near the corners, off important things. Make text at least 14px, and explain the touch controls on the start screen.
 - On computers, hide the touch controls and use keyboard and mouse.
 - localStorage, alert and prompt do not work. To save progress call Twax.save(value). To load it use await Twax.load(), which is null the first time. Twax.player is the player's name. Twax is already defined.
 - Only if the game should be multiplayer: const me = await Twax.join({ join(id, name) {}, leave(id) {}, message(id, data) {} }) returns { id } or null when offline, and Twax.send(data) sends to everyone else (Twax.send(data, { fast: true }) for positions, at most 15 a second). There is no server, so the player with the smallest id should run shared things such as enemies.
