@@ -12,6 +12,7 @@ import { around, heardPrivately, typing, stopTyping, typingLine, myPage, whereIs
 import { shopPage, mailSettings } from './shop.js';
 import { fresh } from './fresh.js';
 import { casinoPage } from './casino.js';
+import { cozy, mug } from './callfx.js';
 import { invited, twexts, answered, forgetPops } from './notify.js';
 import { eventsPage, waiting, banner, remind } from './events.js';
 
@@ -134,9 +135,9 @@ function drawLog(jump) {
 }
 function callPane(c) {
   const inIt = call.channel === c.id, n = app.calls.filter((x) => x.channel === c.id), ok = app.me.approved || !app.callApproval; if (inIt && chat.mid.contains(call.el)) return; chat.say = chat.log = null;
-  chat.mid.replaceChildren(h('div', { class: 'chead' }, h('a', { class: 'btn small only-s', href: '#/chat' }, 'Channels'), icon('call'), h('b', {}, c.name), setBtn(c)), inIt ? h('div', { class: 'stage' }, call.el, call.bar) : h('div', { class: 'lobby' }, h('h1', {}, c.name), h('p', {}, n.length ? n.map((x) => app.person(x.who).name).join(', ') + (n.length === 1 ? ' is here.' : ' are here.') : 'Nobody is here yet.'), ok ? h('button', { class: 'btn go huge', onclick: act(async () => { await call.join(c.id); chat.id = null; render(); }) }, 'Join call') : h('p', { class: 'note' }, 'An admin needs to approve you before you can join calls. Ask in chat.'), h('p', { class: 'dim' }, 'Your camera and mic start off. You choose when to turn them on.'))); if (inIt) call.draw();
+  chat.mid.replaceChildren(h('div', { class: 'chead' }, h('a', { class: 'btn small only-s', href: '#/chat' }, 'Channels'), icon('call'), h('b', {}, c.name), setBtn(c)), inIt ? h('div', { class: 'stage' }, cozy(), call.el, call.bar) : h('div', { class: 'stage' }, cozy(), h('div', { class: 'lobby' }, n.length ? h('div', { class: 'inside' }, n.slice(0, 6).map((x) => face(app.person(x.who), 'big'))) : mug(), h('h1', {}, c.name), h('p', {}, n.length ? n.map((x) => app.person(x.who).name).join(', ') + (n.length === 1 ? ' is here.' : ' are here.') : 'Nobody is here yet. Get comfy and invite someone.'), ok ? h('button', { class: 'btn go huge', onclick: act(async () => { await call.join(c.id); chat.id = null; render(); }) }, 'Join call') : h('p', { class: 'note' }, 'An admin needs to approve you before you can join calls. Ask in chat.'), h('p', { class: 'dim' }, 'Your camera and mic start off. You choose when to turn them on.')))); if (inIt) call.draw();
 }
-function miniCall() { if (!shell) return; const see = view()[0] === 'chat' && chat?.id === call.channel && !playing(); shell.mini.hidden = !call.on || see; if (shell.mini.hidden) { if (call.on && chat) { const s = $('.stage', chat.mid); if (s && !s.contains(call.bar)) s.append(call.bar); } return; } shell.mini.replaceChildren(h('a', { href: '#/chat/' + call.channel }, icon('call'), app.channels.find((c) => c.id === call.channel)?.name || 'Call'), call.bar); }
+function miniCall() { if (!shell) return; const see = view()[0] === 'chat' && chat?.id === call.channel && !playing(); shell.mini.hidden = !call.on || see; if (shell.mini.hidden) { if (call.on && chat) { const s = $('.stage', chat.mid); if (s && !s.contains(call.bar)) s.append(call.bar); } return; } shell.mini.replaceChildren(h('a', { href: '#/chat/' + call.channel }, h('i', { class: 'livedot' }), app.channels.find((c) => c.id === call.channel)?.name || 'Call'), call.bar); }
 app.callChanged = () => { if (!shell || !app.me) return; if (!call.on && chat && view()[0] === 'chat') { chat.id = null; } miniCall(); };
 function drawPeople() {
   if (!chat || view()[0] !== 'chat') return; const l = [...app.people.values()], on = l.filter((p) => app.online.has(p.id)), off = l.filter((p) => !app.online.has(p.id)), row = (p) => { const t = whereIs(app, p.id)?.text; return h('button', { class: 'person' + (app.online.has(p.id) ? '' : ' off'), onclick: () => card2(p.id) }, dotted(p), h('span', { class: 'grow' }, h('span', { class: 'n ' + p.role }, p.name), t && h('small', {}, t))); };
