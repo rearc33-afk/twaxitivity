@@ -600,7 +600,7 @@ insert into twax.settings values ('owner_code', upper(substr(replace(gen_random_
 update twax.settings set value = '' where key = 'email_domain'; -- Any email can sign up. People confirm it with a code.
 update twax.settings set value = '' where key = 'resend_key' and value like 'xkeysib-%'; -- Only Resend keys are used.
 delete from twax.settings where key = 'ai_daily';
-insert into twax.settings values ('setup_version', '9') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
+insert into twax.settings values ('setup_version', '10') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
 
 create table if not exists twax.users (
   id uuid primary key references auth.users on delete cascade,
@@ -1057,7 +1057,8 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
   if b ? 'game' then select * into g from twax.games where id = (b ->> 'game')::uuid and not removed; perform twax.need(g.id is not null and (g.published or g.author = me.id), 'That game is no longer here.'); end if;
   if b ? 'channel' then select * into c from twax.channels where id = (b ->> 'channel')::bigint; perform twax.need(c.id is not null, 'That channel is gone.'); perform twax.need(action in ('call_beat', 'call_leave') or twax.opens(me, c.access, c.owner), 'You can''t open that channel.'); end if;
   case action
-  when 'state' then if me.seen is null or me.seen < now() - interval '1 minute' then update twax.users set seen = now() where id = me.id; end if; perform twax.wallet(me.id); perform twax.remind(); perform twax.mail_thirds(); return twax.state(me);
+  when 'state' then if me.seen is null or me.seen < now() - interval '1 minute' then update twax.users set seen = now() where id = me.id; end if; perform twax.wallet(me.id); perform twax.remind(); perform twax.mail_thirds(); j := twax.state(me); v := md5(j::text); -- When nothing changed since last time, say so instead of sending it all again.
+    return case when b ->> 'have' = v then '{"same": true}'::jsonb else j || jsonb_build_object('mark', v) end;
   when 'profile' then
     v := twax.words(b, 'name', 3, 18, 'Your username'); perform twax.need(v ~ '^\w+$', 'Usernames can use letters, numbers and _ only.'); perform twax.need(not exists (select 1 from twax.users where lower(name) = lower(v) and id <> me.id), 'That username is taken.');
     perform twax.need(coalesce(b ->> 'color', '') ~ '^#[0-9a-f]{6}$', 'Pick a color.'); update twax.users set name = v, color = b ->> 'color', bio = case when b ? 'bio' then twax.words(b, 'bio', 0, 300, 'Your bio') else bio end where id = me.id; update market.users set username = twax.market_name(me.id, v) where twax = me.id; perform twax.poke('twax:all', 'people');
@@ -1092,11 +1093,13 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
   -- Chat
   when 'messages' then
     return (select coalesce(jsonb_agg(jsonb_build_object('id', q.id, 'author', q.author, 'name', u.name, 'color', u.color, 'role', u.role, 'body', case when q.deleted then null else q.body end, 'at', q.at) order by q.id), '[]')
-      from (select * from twax.messages where channel = c.id and (b ->> 'before' is null or id < (b ->> 'before')::bigint) order by id desc limit 50) q join twax.users u on u.id = q.author);
+      from (select * from twax.messages where channel = c.id and (b ->> 'before' is null or id < (b ->> 'before')::bigint) and (b ->> 'after' is null or id > (b ->> 'after')::bigint) order by id desc limit 50) q join twax.users u on u.id = q.author);
   when 'send' then
     perform twax.need(c.kind = 'text', 'You can''t type in a call channel.'); perform twax.need(me.muted_until is null or me.muted_until < now(), 'You are muted until ' || to_char(me.muted_until at time zone 'UTC', 'HH24:MI') || ' UTC.');
     perform twax.need((select count(*) from twax.messages where author = me.id and at > now() - interval '10 seconds') < 8, 'Slow down a little.');
-    insert into twax.messages (channel, author, body) values (c.id, me.id, twax.words(b, 'text', 1, 1000, 'Your message')) returning id into i; perform twax.poke('twax:all', 'chat', jsonb_build_object('channel', c.id, 'id', i));
+    insert into twax.messages (channel, author, body) values (c.id, me.id, twax.words(b, 'text', 1, 1000, 'Your message')) returning * into m; i := m.id;
+    -- In chats everyone may read, the message goes along, so nobody has to ask for it. Limited chats only get the number.
+    perform twax.poke('twax:all', 'chat', jsonb_build_object('channel', c.id, 'id', i) || case when c.access = 0 then jsonb_build_object('prev', (select max(id) from twax.messages where channel = c.id and id < i), 'm', jsonb_build_object('id', i, 'author', me.id, 'name', me.name, 'color', me.color, 'role', me.role, 'body', m.body, 'at', m.at)) else '{}' end);
   when 'delete' then
     select * into m from twax.messages where id = (b ->> 'id')::bigint; perform twax.need(m.id is not null, 'That message is gone.'); select * into t from twax.users where id = m.author;
     perform twax.need(exists (select 1 from twax.channels h where h.id = m.channel and twax.opens(me, h.access, h.owner)), 'You can''t open that channel.'); perform twax.need(m.author = me.id or (lvl >= 2 and twax.rank(t.role) < lvl), 'You can''t delete that message.'); update twax.messages set deleted = true, body = '' where id = m.id;
