@@ -9,7 +9,7 @@ Twaxitivity has its own Supabase project, set in `docs/config.js`. To use anothe
 1. **Database.** In Supabase, open **SQL Editor**, paste in all of `supabase/setup.sql` and press **Run**. The result shows your **owner code**. Keep it private.
 2. **Sign-ups.** Open **Authentication > Sign In / Providers > Email** and turn off **Confirm email**. Supabase's built-in email only reaches your own team. Twaxitivity emails its own 6-digit codes instead, through your Gmail (see Emails). Any email address can sign up.
 3. **Website.** In this repository, open **Settings > Pages > Deploy from a branch**, pick `main` and `/docs`, then **Save**. Name the repository `twaxitivity` and keep it on the same GitHub account as the games: that shared address is what lets their saves sync.
-4. **Become the owner.** Create your account on the site with the owner code in the Code box. Do this before sharing the link. The code works once.
+4. **Become the owner.** Open the site with `#/owner` at the end of its address and create your account there, with the owner code in the Code box. Do this before sharing the link. The code works once.
 
 ## Games that come with it
 
