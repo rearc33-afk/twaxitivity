@@ -7,13 +7,15 @@ Play games, make your own, chat, call, and plan events. The site is the `docs` f
 Twaxitivity has its own Supabase project, set in `docs/config.js`. To use another project, change the address and publishable key there.
 
 1. **Database.** In Supabase, open **SQL Editor**, paste in all of `supabase/setup.sql` and press **Run**. The result shows your **owner code**. Keep it private.
-2. **Sign-ups.** Open **Authentication > Sign In / Providers > Email** and turn off **Confirm email**. Supabase's built-in email only reaches your own team. Twaxitivity emails its own 6-digit codes instead, through your Gmail (see Emails). On the **Staff** page you can also choose which email addresses may sign up.
+2. **Sign-ups.** Open **Authentication > Sign In / Providers > Email** and turn off **Confirm email**. Supabase's built-in email only reaches your own team. Twaxitivity emails its own 6-digit codes instead, through your Gmail (see Emails). Any email address can sign up.
 3. **Website.** In this repository, open **Settings > Pages > Deploy from a branch**, pick `main` and `/docs`, then **Save**. Name the repository `twaxitivity` and keep it on the same GitHub account as the games: that shared address is what lets their saves sync.
 4. **Become the owner.** Create your account on the site with the owner code in the Code box. Do this before sharing the link. The code works once.
 
 ## Games that come with it
 
-`docs/play` has Car Slingers, Skyline Obby, Block Duel, Sky Strike, Corner Store, Drip Kart, Drip Defense, Paint Panic, Bomb Tag, Disaster Island, Drip Golf, Deep Catch, Space Suspects, Snowfall Post and Cloud Machine. Car Slingers and Cloud Machine stand alone, Snowfall Post uses `three.js` (parts of three.js, MIT license), and the rest share `engine.js`, a small 3D engine. They run in the same sandbox as player-made games. `party.js` is the shared multiplayer for Paint Panic, Bomb Tag, Disaster Island and Space Suspects (which has lobbies and no bots): one player's browser is the host, and another takes over if they leave or hide the tab.
+`docs/play` has Car Slingers, Skyline Obby, Block Duel, Sky Strike, Corner Store, Drip Kart, Drip Defense, Paint Panic, Bomb Tag, Disaster Island, Drip Golf, Deep Catch, Space Suspects, Snowfall Post and Cloud Machine.
+
+The **Casino** (`docs/casino.js`) is part of the site itself. `twax.casino` in `setup.sql` makes every result, so nobody can cheat from the page. The house keeps between 5% and 20% in every game. On the **Staff** page the owner can close it and set the biggest bet and the most anyone can lose in 24 hours. Car Slingers and Cloud Machine stand alone, Snowfall Post uses `three.js` (parts of three.js, MIT license), and the rest share `engine.js`, a small 3D engine. They run in the same sandbox as player-made games. `party.js` is the shared multiplayer for Paint Panic, Bomb Tag, Disaster Island and Space Suspects (which has lobbies and no bots): one player's browser is the host, and another takes over if they leave or hide the tab.
 
 New games are also listed in `docs/games.js`, so they work as soon as the site is updated, multiplayer included. Points and progress saved to accounts start after `supabase/setup.sql` is run.
 
