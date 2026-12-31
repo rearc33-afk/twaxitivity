@@ -15,7 +15,8 @@ export const outside = (html) => [...new Set([...html.matchAll(/(?:src|href)\s*=
 const RULES = (online) => `Rules:
 - index.html is one complete file with all its CSS and JavaScript inside. No outside files, libraries, images, fonts or links. Draw with canvas, WebGL, CSS or emoji, and make sound with Web Audio.
 - localStorage does not work. To save a player's progress call Twax.save(value); to load it use await Twax.load(), which is null the first time. Twax.player is their username. Twax is already defined.
-- Support keyboard and touch, fit any window size, and keep it fine for all ages.
+- MOBILE VERSION: also make a mobile version with mobile controls in the same file. When matchMedia('(pointer:coarse)').matches, show a joystick or arrow buttons for the left thumb and big round buttons for everything else, so it is fully playable with only fingers, upright and sideways.
+- Fit everything on one screen at any window size without scrolling, and keep it fine for all ages.
 ${online ? `- It is an online multiplayer game with one shared server. Also write server.js for Node.js, using only express, http and socket.io. Keep all game state in memory in server.js. Handle people joining and leaving at any time, and make it fun with only one player.
 - In index.html, connect with const socket = io(); and nothing else. io is already defined, so add no script tag for it.
 - Send updates at most 20 times a second and keep them small.
