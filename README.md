@@ -54,6 +54,8 @@ Anyone can make 3 chats or calls of their own, and admins 10. Whoever made one c
 
 Twexts are private messages between two people, and either can block the other. Staff can't read them on the site, but they are not encrypted: whoever runs the Supabase project could look in the database.
 
+`docs/around.js` shows who is typing and which page people are on. Twexts, drafts and settings are never shown, pages only appear to people who may open them, and anyone can hide theirs in their settings.
+
 Calls connect people directly. If a network doesn't allow that, voices go through Supabase instead (`docs/voice.js`), without video.
 
 ## Money and profiles
