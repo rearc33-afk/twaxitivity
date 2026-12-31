@@ -600,7 +600,7 @@ insert into twax.settings values ('owner_code', upper(substr(replace(gen_random_
 update twax.settings set value = '' where key = 'email_domain'; -- Any email can sign up. People confirm it with a code.
 update twax.settings set value = '' where key = 'resend_key' and value like 'xkeysib-%'; -- Only Resend keys are used.
 delete from twax.settings where key = 'ai_daily';
-insert into twax.settings values ('setup_version', '12') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
+insert into twax.settings values ('setup_version', '13') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
 
 create table if not exists twax.users (
   id uuid primary key references auth.users on delete cascade,
@@ -686,6 +686,7 @@ create table if not exists twax.orders (id bigint generated always as identity p
 create table if not exists twax.checks (id bigint generated always as identity primary key, who uuid not null references twax.users on delete cascade, url text not null, at timestamptz not null default now(), page bigint, io1 bigint, io2 bigint, tries int not null default 1, used boolean not null default false);
 
 alter table twax.games add column if not exists updated timestamptz, add column if not exists news text, add column if not exists old_html text; -- old_html is the version before the last update
+alter table twax.games add column if not exists code text check (length(code) <= 600000); -- Pasted code for a game added by link. It is played instead of the link.
 create unique index if not exists games_url on twax.games (url);
 update twax.games set removed = true, published = false where url = 'https://rearc33-afk.github.io/pixel-market/' and author is null; -- Pixel Market has its own tab now.
 insert into twax.games (title, about, url, image, save_keys, published) values
@@ -873,7 +874,7 @@ declare n text := twax.words(body, 'name', 3, 18, 'Your username'); code text :=
   perform twax.poke('twax:all', 'people'); return null; end $$;
 
 create or replace function twax.game_json(g twax.games) returns jsonb language sql stable set search_path = '' as $$
-  select jsonb_build_object('id', g.id, 'title', g.title, 'about', g.about, 'icon', g.icon, 'color', g.color, 'url', g.url, 'image', g.image, 'keys', g.save_keys, 'author', g.author, 'published', g.published, 'plays', g.plays, 'at', g.at, 'updated', g.updated, 'news', g.news, 'pays', g.pays, 'paid', g.paid, 'studio', coalesce(g.html like '<!--TWAX STUDIO-->%', false), 'undo', g.old_html is not null) $$;
+  select jsonb_build_object('id', g.id, 'title', g.title, 'about', g.about, 'icon', g.icon, 'color', g.color, 'url', g.url, 'image', g.image, 'keys', g.save_keys, 'author', g.author, 'published', g.published, 'plays', g.plays, 'at', g.at, 'updated', g.updated, 'news', g.news, 'pays', g.pays, 'paid', g.paid, 'studio', coalesce(g.html like '<!--TWAX STUDIO-->%', false), 'undo', g.old_html is not null or g.code is not null, 'coded', g.code is not null) $$;
 
 create or replace function twax.state(me twax.users) returns jsonb language sql stable set search_path = '' as $$
   select jsonb_build_object('me', jsonb_build_object('id', me.id, 'name', me.name, 'color', me.color, 'emoji', me.emoji, 'pic', me.pic, 'mailDm', me.mail_dm, 'mailThirds', me.mail_thirds, 'role', me.role, 'approved', me.approved, 'muted', me.muted_until, 'bio', me.bio), 'wallet', twax.wallet_json(me.id),
@@ -1213,7 +1214,7 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
   -- Games
   when 'play' then
     insert into twax.plays (who, game) values (me.id, g.id) on conflict (who, game) do update set times = twax.plays.times + 1, last = now(); update twax.games set plays = plays + 1 where id = g.id;
-    return jsonb_build_object('html', g.html, 'save', (select jsonb_build_object('data', data, 'at', at) from twax.saves where who = me.id and game = g.id));
+    return jsonb_build_object('html', coalesce(g.html, g.code), 'save', (select jsonb_build_object('data', data, 'at', at) from twax.saves where who = me.id and game = g.id));
   when 'save' then
     perform twax.need(octet_length((b -> 'data')::text) <= 262144, 'That save is too big to sync.'); perform twax.need(jsonb_typeof(b -> 'data') is not null, 'Nothing to save.'); insert into twax.saves (who, game, data) values (me.id, g.id, b -> 'data') on conflict (who, game) do update set data = excluded.data, at = now(); return (select jsonb_build_object('ok', true, 'at', at) from twax.saves where who = me.id and game = g.id);
   when 'game_put' then -- Create or update a game you made.
@@ -1226,7 +1227,10 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
   when 'game_undo' then perform twax.need(g.author = me.id and g.old_html is not null, 'There is nothing to undo.'); update twax.games set html = old_html, old_html = html, updated = now(), news = null where id = g.id returning * into g; perform twax.poke('twax:all', 'games'); return twax.game_json(g);
   when 'game_edit' then -- Changes the page of a game added by link. Only the site owner can change where it points.
     perform twax.need(g.url is not null and (lvl = 3 or g.author = me.id), 'That isn''t your game.'); v := case when lvl = 3 then twax.words(b, 'url', 9, 300, 'The link') else g.url end; perform twax.need(v ~ '^https://[^\s"''<>]+$', 'The link has to start with https://'); perform twax.need(not exists (select 1 from twax.games where url = v and id <> g.id), 'Another game already uses that link.'); w := nullif(btrim(b ->> 'image'), ''); perform twax.need(w is null or w ~ '^(https://|img/)[^\s"''<>]+$', 'The picture link has to start with https://');
-    update twax.games set title = twax.words(b, 'title', 1, 40, 'The name'), about = twax.words(b, 'about', 0, 500, 'The description'), icon = coalesce(nullif(left(b ->> 'icon', 8), ''), '🎮'), url = v, image = w, save_keys = case when lvl = 3 then coalesce((select array_agg(btrim(z)) from unnest(string_to_array(b ->> 'keys', ',')) z where btrim(z) <> ''), '{}') else save_keys end, updated = now(), news = nullif(twax.words(b, 'news', 0, 200, 'What''s new'), '') where id = g.id; perform twax.poke('twax:all', 'games');
+    update twax.games set title = twax.words(b, 'title', 1, 40, 'The name'), about = twax.words(b, 'about', 0, 500, 'The description'), icon = coalesce(nullif(left(b ->> 'icon', 8), ''), '🎮'), url = v, image = w, save_keys = case when lvl = 3 then coalesce((select array_agg(btrim(z)) from unnest(string_to_array(b ->> 'keys', ',')) z where btrim(z) <> ''), '{}') else save_keys end, updated = now(), news = nullif(twax.words(b, 'news', 0, 200, 'What''s new'), '') where id = g.id;
+    if coalesce(b ->> 'code', '') <> '' then perform twax.need(length(b ->> 'code') between 20 and 600000, 'The code is too short or too big.'); update twax.games set old_html = code, code = b ->> 'code' where id = g.id; end if; perform twax.poke('twax:all', 'games');
+  when 'game_back' then -- Swaps with the version before. No code means the one at the link.
+    perform twax.need(g.url is not null and (lvl = 3 or g.author = me.id), 'That isn''t your game.'); perform twax.need(g.code is not null or g.old_html is not null, 'There is nothing to go back to.'); update twax.games set code = old_html, old_html = code, updated = now(), news = null where id = g.id; perform twax.poke('twax:all', 'games');
   when 'game_html' then perform twax.need(g.author = me.id, 'That isn''t your game.'); return to_jsonb(g.html);
   -- Adding a game by its Render link: check it, then charge for it.
   when 'game_check' then

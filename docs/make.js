@@ -2,7 +2,8 @@
 // The answer is either a 3D world (a map and a script, run by play/studio.js) or one web page. Both run in the sandbox.
 import { api, h, $, toast, act, form, box, confirmBox, COLORS } from './lib.js';
 import { STUDIO, sandbox, studioPage } from './player.js';
-import { read, outside } from './import.js';
+import { read, outside, tidy } from './import.js';
+import { joinParts } from './node.js';
 import { pts } from './shop.js';
 const AIS = [['ChatGPT', 'https://chatgpt.com/'], ['Gemini', 'https://gemini.google.com/app'], ['Claude', 'https://claude.ai/new']];
 const WORLD = `You are helping me make a 3D game for Twaxitivity. It already has the player, camera, physics, enemies, coins, health, online multiplayer and all the drawing. You only write two things: a MAP and a SCRIPT.
@@ -69,6 +70,13 @@ export function readAnswer(text) {
   for (const [lang, code] of blocks) { rest = ''; const v = /^\s*[[{]/.test(code) && !/^(js|javascript)$/.test(lang) ? loose(code) : null; if (v && (Array.isArray(v) || v.parts)) map = Array.isArray(v) ? { parts: v } : v; else if (/^(js|javascript|)$/.test(lang) || /game\./.test(code)) script = (script ? script + '\n' : '') + code.trim(); }
   if (!blocks.length) { const i = text.search(/\{\s*"(title|settings|parts)"/); if (i >= 0) { let n = 0, q = false, e = -1; for (let k = i; k < text.length; k++) { const c = text[k]; if (q) { if (c === '\\') k++; else if (c === '"') q = false; } else if (c === '"') q = true; else if (c === '{' || c === '[') n++; else if ((c === '}' || c === ']') && !--n) { e = k + 1; break; } } if (e > 0) { map = loose(text.slice(i, e)); rest = text.slice(e); } else rest = ''; } if (/\bgame\s*\./.test(rest) && parses(rest)) script = rest.trim(); else if (/\bgame\s*\./.test(rest)) { const l = rest.split('\n'), a = l.findIndex((s) => /^\s*(\/\/|const |let |var |function |game\.|for |if )/.test(s)); let z = l.length; while (z > a && !/[;})]\s*$|^\s*\/\//.test(l[z - 1])) z--; script = l.slice(Math.max(0, a), z).join('\n').trim(); } }
   return { map, script, cut: open || (!map && /"parts"/.test(text)) };
+}
+// Any pasted game as something Twaxitivity can play, or an error that says what is wrong with it.
+export function gameCode(text, title) {
+  if (/^[^\w\n]*=+ *(MAP|SCRIPT) *=+/im.test(text)) { const r = readAnswer(text); if (!r.map?.parts || r.cut) throw new Error('Part of the code is missing. Copy the whole answer again.'); return pack({ ...r.map, title, script: r.script || '' }); }
+  const r = read(text); if (!r.html) throw new Error(r.server ? 'That is only the server. Paste the web page (index.html) too.' : r.loose ? 'That is only part of a game. Paste the whole index.html.' : /^\s*https?:\/\/\S+\s*$/.test(text) ? 'That is a link. Open your game file and paste the code inside it.' : 'No game code found. Paste the whole index.html.');
+  const o = outside(r.html), near = [...r.html.matchAll(/<(?:script|link)[^>]*?(?:src|href)=["'](?!https?:|\/\/|data:|blob:|#)([^"']+\.(?:m?js|css))["']/gi)].map((m) => m[1]); if (o.length || near.length) throw new Error(`This code needs other files, which can't be loaded here: ${[...o, ...near].slice(0, 4).join(', ')}. Ask your AI to put everything in one index.html.`);
+  return joinParts(tidy(r.html), r.server);
 }
 export function message(st, idea) {
   const d = st.data, page = d ? !!d.html : st.kind === 'page', want = idea.trim() || (d ? 'Fix the problem below.' : '(type your idea first)'); let s = page ? PAGE : WORLD;
