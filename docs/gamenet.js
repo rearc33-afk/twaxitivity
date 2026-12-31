@@ -4,12 +4,12 @@
 import { sb } from './lib.js';
 const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }], MAX = 20;
 export class GameNet {
-  constructor(gameId, me, post) { this.gameId = gameId; this.post = post; this.name = me.name; this.id = me.id.slice(0, 8) + '-' + Math.random().toString(36).slice(2, 8); this.peers = new Map(); this.early = new Map(); this.t0 = Date.now(); }
+  constructor(gameId, me, post, lane = '') { this.gameId = gameId; this.lane = lane; this.post = post; this.name = me.name; this.id = me.id.slice(0, 8) + '-' + Math.random().toString(36).slice(2, 8); this.peers = new Map(); this.early = new Map(); this.t0 = Date.now(); }
   async start() { this.timer = setInterval(() => this.relay(), 160); await sb.realtime.setAuth(); for (let s = 1; s <= 5 && !this.shut; s++) if (await this.enter(s)) { this.server = s; return { id: this.id, server: s, t: this.t0 }; } throw new Error('Every server is full.'); }
   // Everyone shares server 1. Only when it is full do new players go to the next one.
   enter(s) {
     return new Promise((ok, no) => {
-      const ch = sb.channel(`twax:game:${this.gameId}:${s}`, { config: { private: true, broadcast: { self: false }, presence: { key: this.id, enabled: true } } }); let settled = false; const t = setTimeout(() => { if (!settled) { settled = true; sb.removeChannel(ch); no(new Error("Can't connect.")); } }, 9000);
+      const ch = sb.channel(`twax:game:${this.gameId}:${this.lane}${s}`, { config: { private: true, broadcast: { self: false }, presence: { key: this.id, enabled: true } } }); let settled = false; const t = setTimeout(() => { if (!settled) { settled = true; sb.removeChannel(ch); no(new Error("Can't connect.")); } }, 9000);
       ch.on('presence', { event: 'sync' }, () => { const all = Object.entries(ch.presenceState()).map(([id, v]) => ({ id, ...v.at(-1) })).sort((a, b) => a.t - b.t || (a.id < b.id ? -1 : 1)), mine = all.findIndex((p) => p.id === this.id); if (mine < 0) return; if (!settled) { settled = true; clearTimeout(t); if (mine >= MAX) { sb.removeChannel(ch); return ok(false); } this.ch = ch; ok(true); } this.roster(all.slice(0, MAX)); });
       ch.on('broadcast', { event: 's' }, ({ payload: m }) => { if (m?.t === this.id) this.known(m.f, () => this.signal(m).catch((e) => console.warn(e))); }).on('broadcast', { event: 'r' }, ({ payload: m }) => { if (m && m.f !== this.id && (m.t === '*' || m.t === this.id)) this.known(m.f, () => { const p = this.peers.get(m.f); if (p && !(m.t === '*' && p.fast?.readyState === 'open')) for (const d of m.l || [m.d]) this.post({ ev: 'message', id: m.f, data: d }); }); });
       ch.subscribe((st) => { if (st === 'SUBSCRIBED') ch.track({ name: this.name, t: this.t0 }); if ((st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') && !settled) { settled = true; clearTimeout(t); sb.removeChannel(ch); no(new Error('Online play is not set up yet.')); } });
