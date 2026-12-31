@@ -18,7 +18,12 @@ export async function api(action, body = {}) {
   if (typeof data?.banned === 'string') { dispatchEvent(new CustomEvent('twax-banned', { detail: data.banned })); throw Object.assign(new Error('This account is banned.'), { banned: true }); }
   return data;
 }
-let tt; export function toast(msg) { const t = $('#toast'); t.textContent = msg; try { t.hidePopover(); } catch { /* not open */ } t.showPopover?.(); clearTimeout(tt); tt = setTimeout(() => { try { t.hidePopover(); } catch { /* closed */ } }, 4500); }
+let tt, toastAt = 0, toastFor = 0; const unToast = () => { clearTimeout(tt); try { $('#toast').hidePopover(); } catch { /* closed */ } };
+export function toast(msg) { const t = $('#toast'); t.textContent = msg; try { t.hidePopover(); } catch { /* not open */ } t.showPopover?.(); clearTimeout(tt); toastAt = Date.now(); toastFor = msg.length < 12 ? 2000 : 4500; tt = setTimeout(unToast, toastFor); }
+// A note doesn't follow you to another page, and doesn't hang around because the browser paused its timer in the background.
+addEventListener('hashchange', () => { if (Date.now() - toastAt > 700) unToast(); }); document.addEventListener('visibilitychange', () => { if (Date.now() - toastAt > toastFor) unToast(); });
+// A small "Saved" next to what was changed. Shows nothing when that page is already gone.
+export function savedBy(el) { if (!el.isConnected) return; el.parentElement.querySelector('.savedby')?.remove(); const s = h('span', { class: 'savedby', role: 'status' }, 'Saved'); el.before(s); setTimeout(() => s.remove(), 1800); }
 // Runs work, shows any problem as a toast, and blocks double clicks on the button.
 export const act = (fn) => async (e) => { const b = e?.currentTarget; if (b?.disabled) return; if (b && 'disabled' in b) b.disabled = true; try { return await fn(e); } catch (x) { toast(x.message); } finally { if (b && 'disabled' in b) b.disabled = false; } };
 export function box(...kids) { const d = $('#box'); d.className = ''; d.replaceChildren(h('button', { class: 'x', 'aria-label': 'Close', onclick: () => d.close() }, icon('x')), ...kids.flat().filter(Boolean)); if (!d.open) d.showModal(); return d; }

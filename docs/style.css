@@ -128,3 +128,4 @@ main.v-chat~.mini{bottom:92px}@media(max-width:720px){main.v-chat~.mini{bottom:1
 .adpick{margin:14px 0 10px}@media(min-width:721px){main.v-chat~.mini{right:200px}}@media(min-width:1001px){main.v-chat~.mini{right:440px}}
 .v-chat .msg.pend{opacity:.55}
 .pmail{display:flex;gap:10px;align-items:center;flex-wrap:wrap;overflow-wrap:anywhere}
+.savedby{color:#63d69b;font-weight:600;font-size:14px;pointer-events:none}
