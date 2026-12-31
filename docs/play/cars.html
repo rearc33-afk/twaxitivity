@@ -150,7 +150,7 @@ function knock(p, h) { if (p.zone !== 1 || p.safe > 0) return; p.vx = h.x * h.p;
 function land(s, q, d) { // One of my cars (or a bot's, if I run the bots) touched someone.
   s.hit.add(q.id); const l = hyp(s.vx, s.vz) || 1, C = CARS[s.c], who = s.o === 'me' ? me.name : s.o, h = { x: s.vx / l, z: s.vz / l, p: C.p * (s.s > 2 ? 1.35 : 1), u: 8 + C.p * .14, i: s.ice, by: s.o === 'me' ? me.name : bots.find((b) => b.id === s.o)?.name || (s.o === '#The sky' ? 'The sky' : 'Someone') }; burst(q.x, q.y + 1, q.z, C.c, 14); near('crash', q.x, q.z); if (q === me || bots.includes(q)) knock(q, h); else send(['h', q.id, h], { to: q.id[0] === '#' ? hostId() : q.id }); if (s.o === 'me') { point(); feed(`You hit ${q.name} with ${an(C.n)}`); } else { const b = bots.find((v) => v.id === s.o); if (b) b.pts++; if (q === me) feed(`${b?.name || 'The sky'} hit you with ${an(C.n)}`); } s.vx *= .55; s.vz *= .55; s.vy = 5; send(['b', s.n]); }
 const an = (n) => (/^[AEIOU]/.test(n) ? 'an ' : 'a ') + n;
-const hostId = () => [...[...others.values()].filter((p) => t - p.heard < 3).map((p) => p.id), myId()].sort()[0], myId = () => net || 'me';
+const hostId = () => [...[...others.values()].filter((p) => t - p.heard < 4.5).map((p) => p.id), myId()].sort()[0], myId = () => net || 'me';
 
 function power(p) { // Every car has its own power.
   const C = CARS[p.car]; if (p.cd > 0 || p.fz > 0 || p.zone !== 1) return false; p.cd = C.cd; const fx1 = -Math.sin(p.yaw), fz = -Math.cos(p.yaw), wave = (k) => { const w = [k, p.x, p.y, p.z, fx1, fz, p.name]; send(['w', p.id === 'me' ? 0 : p.id, ...w]); pushAll(p.id, w); }; near('power', p.x, p.z);

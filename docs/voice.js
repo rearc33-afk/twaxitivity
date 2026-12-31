@@ -2,15 +2,15 @@
 const RATE = 12000, BUF = 8192;
 const enc = (x) => { const s = x < 0 ? 0x80 : 0, v = Math.min(1, Math.abs(x)); return s | Math.round(Math.log(1 + 255 * v) / Math.log(256) * 127); }, dec = (b) => { const v = ((256 ** ((b & 127) / 127)) - 1) / 255; return b & 128 ? -v : v; };
 export class Voice {
-  constructor(out) { this.out = out; this.next = new Map(); this.talk = new Map(); this.heard = 0; }
+  constructor(out) { this.out = out; this.next = new Map(); this.talk = new Map(); this.heard = 0; this.pack = 1; }
   // Has to run during a click, or browsers keep the sound off.
   wake() { try { this.ctx ??= new AudioContext(); this.ctx.resume(); } catch { /* no sound on this device */ } }
   send(track) {
     if (track === this.track) return; this.src?.disconnect(); this.node?.disconnect(); this.src = this.node = null; this.track = track; if (!track || !this.ctx) return;
-    this.src = this.ctx.createMediaStreamSource(new MediaStream([track])); this.node = this.ctx.createScriptProcessor(BUF, 1, 1); let loud = 0; const step = this.ctx.sampleRate / RATE; let at = 0;
+    this.src = this.ctx.createMediaStreamSource(new MediaStream([track])); this.node = this.ctx.createScriptProcessor(BUF, 1, 1); let loud = 0, bag = [], held = 0; const flush = () => { if (!bag.length) return; let s = ''; for (const v of bag) s += String.fromCharCode(v); bag = []; held = 0; this.out(btoa(s)); }, step = this.ctx.sampleRate / RATE; let at = 0;
     this.node.onaudioprocess = (e) => {
-      const a = e.inputBuffer.getChannelData(0); let sum = 0; for (let i = 0; i < a.length; i += 4) sum += a[i] * a[i]; if (Math.sqrt(sum / (a.length / 4)) > 0.006) loud = 4; else if (--loud <= 0) { at = 0; return; }
-      const b = []; for (; at + step <= a.length; at += step) { let v = 0, n = 0; for (let i = Math.floor(at); i < at + step && i < a.length; i++) { v += a[i]; n++; } b.push(enc(v / n)); } at = 0; this.out(btoa(String.fromCharCode(...b)));
+      const a = e.inputBuffer.getChannelData(0); let sum = 0; for (let i = 0; i < a.length; i += 4) sum += a[i] * a[i]; if (Math.sqrt(sum / (a.length / 4)) > 0.006) loud = 4; else if (--loud <= 0) { at = 0; flush(); return; }
+      for (; at + step <= a.length; at += step) { let v = 0, n = 0; for (let i = Math.floor(at); i < at + step && i < a.length; i++) { v += a[i]; n++; } bag.push(enc(v / n)); } at = 0; if (++held >= this.pack) flush();
     }; this.src.connect(this.node); this.node.connect(this.ctx.destination);
   }
   play(id, d) {

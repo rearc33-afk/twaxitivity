@@ -1,6 +1,6 @@
 // For games people play together: walking, a camera, and keeping everyone in step. Added after engine.js.
 // One player's browser is the host: it runs the bots and the round. If the host leaves or hides the tab, someone else takes over.
-const BW = .36, BH = 1.8, GAP = 3; // GAP: seconds without news before a player counts as away
+const BW = .36, BH = 1.8, GAP = 4.5; // GAP: seconds without news before a player counts as away
 const body = (id, name) => ({ id, name: String(name || 'Player').slice(0, 18), x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, air: true, walk: 0, coy: 0, stun: 0, look: lookOf(id), tx: 0, ty: 0, tz: 0, tyaw: 0, e: [] });
 const above = (p, b, r = BW) => !b.off && p.x + r > b.x - b.w / 2 && p.x - r < b.x + b.w / 2 && p.z + r > b.z - b.d / 2 && p.z - r < b.z + b.d / 2;
 // Boxes stand on y and are centred on x and z.
@@ -19,7 +19,7 @@ const turnTo = (p, ix, iz, dt) => { if (hyp(ix, iz) > .1) p.yaw += ang(p.yaw, Ma
 // o.ver: raise it when messages change. o.extra(p): short list sent with a body. o.state(): what the host shares. o.onState(s), o.onMsg(kind, data, from), o.onHost()
 function party(o) {
   const me = body('me', T.player || 'You'), others = new Map(), bots = new Map(), told = new Set(); let net = null, now = 0, sendT = 0, n = 0, hosting = false, begun = false, since = 0, real = performance.now(); let room = ''; const num = (v) => N(v), live = () => [...others.values()].filter((p) => p.ok && now - p.heard < GAP && (p.room || '') === room), claims = () => live().filter((p) => p.host).sort((a, b) => (a.id < b.id ? -1 : 1));
-  const pack = (p) => [+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +p.yaw.toFixed(2), +p.vx.toFixed(1), +p.vz.toFixed(1), (p.air ? 1 : 0) | (p.stun > 0 ? 2 : 0), o.extra ? o.extra(p) : 0], unpack = (p, a) => { if (!Array.isArray(a)) return; [p.tx, p.ty, p.tz, p.tyaw] = a.slice(0, 4).map(num); if (!p.ok || hyp(p.x - p.tx, p.z - p.tz) > 7 || Math.abs(p.y - p.ty) > 7) { p.x = p.tx; p.y = p.ty; p.z = p.tz; } p.vx = N(a[4], 40); p.vz = N(a[5], 40); p.air = !!(a[6] & 1); p.stun = a[6] & 2 ? .3 : 0; p.e = Array.isArray(a[7]) ? a[7].slice(0, 8).map(num) : []; p.ok = true; p.got = now; };
+  const pack = (p) => [+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +p.yaw.toFixed(2), +p.vx.toFixed(1), +p.vz.toFixed(1), (p.air ? 1 : 0) | (p.stun > 0 ? 2 : 0), o.extra ? o.extra(p) : 0], unpack = (p, a) => { if (!Array.isArray(a)) return; [p.tx, p.ty, p.tz, p.tyaw] = a.slice(0, 4).map(num); if (!p.ok || hyp(p.x - p.tx, p.z - p.tz) > 7 || Math.abs(p.y - p.ty) > 7) { p.x = p.tx; p.y = p.ty; p.z = p.tz; } p.vx = N(a[4], 40); p.vz = N(a[5], 40); p.air = !!(a[6] & 1); p.stun = a[6] & 2 ? .3 : 0; p.e = Array.isArray(a[7]) ? a[7].slice(0, 8).map(num) : []; if (p.got) p.every = lerp(p.every ?? .1, cl(now - p.got, .03, 1.2), .25); p.ok = true; p.got = now; };
   const S = { me, bots, live, get id() { return me.id; }, get net() { return net; }, get hosting() { return hosting; }, get begun() { return begun; }, get now() { return now; }, people: () => [me, ...live()], all: () => [me, ...live(), ...bots.values()], find: (id) => (id === me.id ? me : others.get(id) || bots.get(id)),
     send(k, d, to) { if (net) T.send(['m', o.ver, k, d], { to }); }, tell(k, d) { S.send(k, d); o.onMsg?.(k, d, me); },
     // Games with lobbies set o.rooms. Only people in the same room see each other. onLobby hears what every other host shares.
@@ -36,7 +36,7 @@ function party(o) {
     tick(dt) {
       now += dt; const r = performance.now(); if (r - real > 2500 && net && !S.fastForward) { hosting = false; since = now; } real = r; // This tab was hidden, so what we know is old.
       if (S.fastForward) for (const p of others.values()) p.heard = now; const c = claims(); if (hosting) { if (c.length && c[0].id < me.id) { hosting = false; } } else if ((!o.rooms || (room && begun)) && !c.length && now - since > (others.size ? 1.6 : net ? .5 : 0) && live().every((p) => me.id < p.id)) { hosting = begun = true; o.onHost?.(); }
-      for (const p of [...others.values(), ...(hosting ? [] : bots.values())]) { const k = 1 - Math.exp(-13 * dt); if (now - p.got < .35) { p.tx += p.vx * dt; p.tz += p.vz * dt; } p.x = lerp(p.x, p.tx, k); p.y = lerp(p.y, p.ty, k); p.z = lerp(p.z, p.tz, k); p.yaw += ang(p.yaw, p.tyaw) * k; p.walk += hyp(p.vx, p.vz) * dt * 1.5; }
+      for (const p of [...others.values(), ...(hosting ? [] : bots.values())]) { const ev = p.every ?? .1, k = 1 - Math.exp(-(ev < .16 ? 13 : cl(2.4 / ev, 4, 13)) * dt); if (now - p.got < Math.max(.35, ev * 1.3)) { p.tx += p.vx * dt; p.tz += p.vz * dt; } p.x = lerp(p.x, p.tx, k); p.y = lerp(p.y, p.ty, k); p.z = lerp(p.z, p.tz, k); p.yaw += ang(p.yaw, p.tyaw) * k; p.walk += hyp(p.vx, p.vz) * dt * 1.5; }
       if (net && (sendT += dt) > 1 / 13) { sendT = 0; T.send(['p', o.ver, ++n, hosting ? 1 : 0, pack(me), hosting ? o.state() : 0, hosting && bots.size ? [...bots.values()].map((b) => [b.name, pack(b)]) : 0, room], { fast: true }); }
     } }; return S;
 }
