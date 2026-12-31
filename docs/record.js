@@ -14,7 +14,8 @@ export class Capture {
     if (cam) this.cam = await extra({ video: { width: 640, height: 360, frameRate: { max: 24 } } }, 'camera'); if (mic) this.mic = await extra({ audio: { echoCancellation: true, noiseSuppression: true } }, 'microphone');
     const v = this.screen.getVideoTracks()[0]; if (v.readyState === 'ended') { this.close(); throw new Error('You stopped sharing your screen.'); } v.addEventListener('ended', () => this.onend?.());
     this.ctx = new AudioContext(); this.ctx.resume(); const mix = this.ctx.createMediaStreamDestination(); for (const s of [this.screen, this.mic]) if (s?.getAudioTracks().length) this.ctx.createMediaStreamSource(new MediaStream(s.getAudioTracks())).connect(mix); this.sound = mix.stream.getAudioTracks()[0];
-    this.sv = await playing(new MediaStream([v])); let pic = v; if (this.cam) { this.cv = await playing(this.cam); pic = this.compose(); } this.stream = new MediaStream([pic, this.sound]); return this;
+    this.sv = await playing(new MediaStream([v])); let pic = v; if (this.cam) { this.cv = await playing(this.cam); pic = this.compose(); } for (const x of [v, pic]) try { x.contentHint = 'motion'; } catch { /* older browser */ } // A shared screen is normally kept sharp and drops pictures instead. Games need it smooth.
+    this.stream = new MediaStream([pic, this.sound]); return this;
   }
   // Draws the screen with your face in a corner. The timer keeps going when this tab is hidden.
   compose() {

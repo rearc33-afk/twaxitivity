@@ -600,7 +600,7 @@ insert into twax.settings values ('owner_code', upper(substr(replace(gen_random_
 update twax.settings set value = '' where key = 'email_domain'; -- Any email can sign up. People confirm it with a code.
 update twax.settings set value = '' where key = 'resend_key' and value like 'xkeysib-%'; -- Only Resend keys are used.
 delete from twax.settings where key = 'ai_daily';
-insert into twax.settings values ('setup_version', '13') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
+insert into twax.settings values ('setup_version', '14') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
 
 create table if not exists twax.users (
   id uuid primary key references auth.users on delete cascade,
@@ -783,7 +783,9 @@ create table if not exists twax.vids (id uuid primary key default gen_random_uui
 create index if not exists vids_at on twax.vids (at desc);
 create table if not exists twax.vid_seen (vid uuid references twax.vids on delete cascade, who uuid references twax.users on delete cascade, liked boolean not null default false, primary key (vid, who));
 create table if not exists twax.lives (who uuid primary key references twax.users on delete cascade, title text not null, at timestamptz not null default now(), seen timestamptz not null default now());
-revoke all on twax.vids, twax.vid_seen, twax.lives from public, anon, authenticated;
+create table if not exists twax.live_chat (id bigint generated always as identity primary key, host uuid not null references twax.users on delete cascade, who uuid not null references twax.users on delete cascade, body text not null default '' check (length(body) <= 200), points int not null default 0, at timestamptz not null default now());
+create index if not exists live_chat_host on twax.live_chat (host, id desc);
+revoke all on twax.vids, twax.vid_seen, twax.lives, twax.live_chat from public, anon, authenticated;
 -- Storage asks these before it saves, shows or deletes a file. Everyone has their own folder.
 create or replace function twax.vid_may(file text, doing text) returns boolean language sql stable security definer set search_path = '' as $$
   select exists (select 1 from twax.users u where u.id = auth.uid() and not u.banned and case doing when 'see' then true when 'save' then twax.setting('vidz') = 'on' and split_part(file, '/', 1) = u.id::text and (select count(*) from twax.vids v where v.author = u.id) < 8 else split_part(file, '/', 1) = u.id::text or twax.rank(u.role) >= 1 end) $$;
@@ -792,8 +794,8 @@ create or replace function twax.vid_may(file text, doing text) returns boolean l
 create or replace function twax.may_hear(topic text) returns boolean language sql stable security definer set search_path = '' as $$
   select exists (select 1 from twax.users u where u.id = auth.uid() and not u.banned and (topic in ('twax:all', 'twax:online') or topic = 'twax:user:' || u.id or (topic like 'twax:game:%' and exists (select 1 from twax.games g where g.id::text = split_part(topic, ':', 3) and g.published and not g.removed)) or (topic = 'twax:staff' and twax.rank(u.role) >= 1)
     or exists (select 1 from twax.calls c where c.who = u.id and topic = 'twax:call:' || c.channel)
-    or exists (select 1 from twax.lives l where l.seen > now() - interval '90 seconds' and topic = 'twax:live:' || l.who and twax.setting('vidz') = 'on'))) $$;
-create or replace function twax.may_talk(topic text) returns boolean language sql stable security definer set search_path = '' as $$ select twax.may_hear(topic) and topic not in ('twax:all', 'twax:staff') and topic not like 'twax:user:%' $$;
+    or exists (select 1 from twax.lives l where l.seen > now() - interval '90 seconds' and topic in ('twax:live:' || l.who, 'twax:livechat:' || l.who) and twax.setting('vidz') = 'on'))) $$;
+create or replace function twax.may_talk(topic text) returns boolean language sql stable security definer set search_path = '' as $$ select twax.may_hear(topic) and topic not in ('twax:all', 'twax:staff') and topic not like 'twax:user:%' and topic not like 'twax:livechat:%' $$;
 grant usage on schema twax to authenticated;
 revoke all on all functions in schema twax from public, anon, authenticated;
 grant execute on function twax.may_hear(text), twax.may_talk(text), twax.vid_may(text, text) to authenticated;
@@ -886,7 +888,7 @@ create or replace function twax.state(me twax.users) returns jsonb language sql 
     'calls', (select coalesce(jsonb_agg(jsonb_build_object('who', who, 'channel', channel)), '[]') from twax.calls k where seen > now() - interval '45 seconds' and (select twax.opens(me, h.access, h.owner) from twax.channels h where h.id = k.channel)),
     'dms', (select coalesce(jsonb_agg(jsonb_build_object('who', o.other, 'last', o.last, 'text', (select case when deleted then '' else left(body, 120) end from twax.dms where id = o.last), 'unread', o.last > coalesce((select d.last from twax.dm_read d where d.who = me.id and d.other = o.other), 0) and (select author from twax.dms where id = o.last) <> me.id) order by o.last desc), '[]') from (select case when lo = me.id then hi else lo end as other, max(id) as last from twax.dms where me.id in (lo, hi) group by 1) o join twax.users u on u.id = o.other and not u.banned),
     'blocked', (select coalesce(jsonb_agg(blocked), '[]') from twax.blocks where who = me.id),
-    'gameCost', twax.setting('game_cost')::int, 'emails', twax.mails_on(), 'emailsAll', twax.mails_all(), 'thirdsMax', twax.setting('thirds_max')::int, 'playCap', twax.setting('play_cap')::int, 'casino', twax.setting('casino') = 'on', 'vidz', twax.setting('vidz') = 'on',
+    'gameCost', twax.setting('game_cost')::int, 'emails', twax.mails_on(), 'emailsAll', twax.mails_all(), 'thirdsMax', twax.setting('thirds_max')::int, 'playCap', twax.setting('play_cap')::int, 'casino', twax.setting('casino') = 'on', 'vidz', twax.setting('vidz') = 'on', 'liveChat', true,
     'adPrice', twax.setting('ad_price')::int, 'adHours', twax.setting('ad_hours')::int, 'ads', (select coalesce(jsonb_agg(jsonb_build_object('game', a.game, 'who', a.who, 'until', a.until) order by a.at), '[]') from twax.ads a join twax.games g on g.id = a.game and g.published and not g.removed join twax.users u on u.id = a.who and not u.banned where a.until > now()),
     'lives', (select coalesce(jsonb_agg(jsonb_build_object('who', l.who, 'title', l.title, 'at', l.at) order by l.at), '[]') from twax.lives l join twax.users u on u.id = l.who and not u.banned where l.seen > now() - interval '45 seconds'),
     'events', (select coalesce(jsonb_agg(jsonb_build_object('id', e.id, 'title', e.title, 'about', e.about, 'channel', e.channel, 'starts', e.starts, 'mins', e.mins, 'by', e.by_who, 'staff', h.access > 0, 'going', (select coalesce(jsonb_agg(a.who), '[]') from twax.answers a join twax.users u on u.id = a.who and not u.banned where a.event = e.id and a.going), 'mine', (select a.going from twax.answers a where a.event = e.id and a.who = me.id), 'paid', exists (select 1 from twax.attended d where d.event = e.id and d.who = me.id)) order by e.starts), '[]') from twax.events e join twax.channels h on h.id = e.channel where e.starts + e.mins * interval '1 minute' > now() and twax.opens(me, h.access, h.owner)),
@@ -1026,8 +1028,9 @@ declare g text := b ->> 'g'; mv text := coalesce(b ->> 'move', ''); bet int := c
 
 create or replace function twax.vid_json(me twax.users, v twax.vids) returns jsonb language sql stable set search_path = '' as $$
   select jsonb_build_object('id', v.id, 'author', v.author, 'title', v.title, 'about', v.about, 'path', v.path, 'thumb', v.thumb, 'secs', v.secs, 'at', v.at, 'views', count(*), 'likes', count(*) filter (where s.liked), 'mine', coalesce(bool_or(s.liked) filter (where s.who = me.id), false)) from (select 1) one left join twax.vid_seen s on s.vid = v.id $$;
+create or replace function twax.live_msg(c twax.live_chat) returns jsonb language sql stable set search_path = '' as $$ select jsonb_build_object('id', c.id, 'who', c.who, 'name', (select name from twax.users where id = c.who), 'text', c.body, 'points', c.points, 'at', c.at) $$;
 create or replace function twax.vidz(me twax.users, action text, b jsonb) returns jsonb language plpgsql set search_path = '' as $$
-declare lvl int := twax.rank(me.role); v twax.vids; p text; n bigint; t text; o jsonb := '[]'; begin
+declare lvl int := twax.rank(me.role); v twax.vids; p text; n bigint; t text; o jsonb := '[]'; hst twax.users; c twax.live_chat; begin
   if b ? 'vid' then select * into v from twax.vids where id = (b ->> 'vid')::uuid; perform twax.need(v.id is not null, 'That video is gone.'); end if;
   if action in ('vid_post', 'live_start') then perform twax.need(twax.setting('vidz') = 'on', 'Vidz is turned off right now.'); perform twax.need(me.muted_until is null or me.muted_until < now(), 'You are muted, so you can''t post right now.'); end if;
   case action
@@ -1046,7 +1049,15 @@ declare lvl int := twax.rank(me.role); v twax.vids; p text; n bigint; t text; o 
   when 'vid_view' then insert into twax.vid_seen (vid, who) values (v.id, me.id) on conflict do nothing; return twax.vid_json(me, v);
   when 'vid_like' then insert into twax.vid_seen (vid, who, liked) values (v.id, me.id, (b ->> 'on')::boolean) on conflict (vid, who) do update set liked = excluded.liked; return twax.vid_json(me, v);
   when 'vid_delete' then perform twax.need(v.author = me.id or lvl >= 1, 'You can''t delete that.'); delete from twax.vids where id = v.id; if v.author <> me.id then perform twax.note(me.name, 'deleted a video by ' || (select name from twax.users where id = v.author) || ': ' || v.title); end if; perform twax.poke('twax:all', 'vidz'); return jsonb_build_object('path', v.path);
-  when 'live_start' then delete from twax.lives where seen < now() - interval '90 seconds'; perform twax.need((select count(*) from twax.lives where who <> me.id) < 5, '5 people are live already. Try again when someone stops.');
+  -- Chat and donations on a stream. Only the database can write to its channel, so names and amounts are always real.
+  when 'live_log' then return (select coalesce(jsonb_agg(twax.live_msg(q) order by q.id), '[]') from (select * from twax.live_chat where host = (b ->> 'host')::uuid order by id desc limit 60) q);
+  when 'live_say', 'live_give' then
+    select u.* into hst from twax.lives l join twax.users u on u.id = l.who and not u.banned where l.who = (b ->> 'host')::uuid and l.seen > now() - interval '90 seconds'; perform twax.need(hst.id is not null and twax.setting('vidz') = 'on', 'This stream is over.'); t := twax.words(b, 'text', case when action = 'live_say' then 1 else 0 end, 200, 'Your message'); perform twax.need(t = '' or me.muted_until is null or me.muted_until < now(), 'You are muted right now.');
+    perform twax.need((select count(*) from twax.live_chat where who = me.id and at > now() - interval '10 seconds') < 5, 'Slow down a little.'); perform twax.need(action = 'live_give' or (select count(*) from twax.live_chat where host = hst.id and at > now() - interval '10 seconds') < 20, 'The chat is very busy. Try again in a moment.');
+    if action = 'live_give' then perform twax.need(me.id <> hst.id, 'You can''t donate to yourself.'); perform twax.need(coalesce(b ->> 'points', '') ~ '^\d{1,5}$' and (b ->> 'points')::int between 1 and 10000, 'You can donate 1 to 10,000 points at a time.'); perform twax.need(me.created_at < now() - interval '1 day', 'New accounts can donate after one day.'); n := (b ->> 'points')::int; perform twax.spend(me.id, n, 'Donated to ' || hst.name); perform twax.reward(hst.id, n * 100, 'Donation from ' || me.name); end if;
+    insert into twax.live_chat (host, who, body, points) values (hst.id, me.id, t, coalesce(n, 0)) returning * into c; perform twax.poke('twax:livechat:' || hst.id, 'say', twax.live_msg(c)); return twax.live_msg(c);
+  when 'live_unsay' then select * into c from twax.live_chat where id = (b ->> 'id')::bigint; perform twax.need(c.id is not null, 'That message is gone.'); perform twax.need(c.points = 0, 'Donations stay in the chat.'); perform twax.need(me.id in (c.who, c.host) or lvl > (select twax.rank(role) from twax.users where id = c.who), 'You can''t delete that.'); delete from twax.live_chat where id = c.id; perform twax.poke('twax:livechat:' || c.host, 'gone', jsonb_build_object('id', c.id));
+  when 'live_start' then delete from twax.live_chat where host = me.id; delete from twax.lives where seen < now() - interval '90 seconds'; perform twax.need((select count(*) from twax.lives where who <> me.id) < 5, '5 people are live already. Try again when someone stops.');
     insert into twax.lives (who, title) values (me.id, twax.words(b, 'title', 2, 60, 'The title')) on conflict (who) do update set title = excluded.title, at = now(), seen = now(); perform twax.poke('twax:all', 'vidz');
   when 'live_beat' then update twax.lives set seen = now() where who = me.id; return jsonb_build_object('in', found and twax.setting('vidz') = 'on');
   when 'live_stop' then delete from twax.lives where who = me.id; perform twax.poke('twax:all', 'vidz');
@@ -1130,7 +1141,7 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
     insert into twax.ads (game, who, until) values (g.id, me.id, now() + twax.setting('ad_hours')::int * interval '1 hour') on conflict (game) do update set who = excluded.who, at = case when ads.until > now() then ads.at else now() end, until = greatest(ads.until, now()) + twax.setting('ad_hours')::int * interval '1 hour'; perform twax.poke('twax:all', 'games'); return jsonb_build_object('until', (select until from twax.ads where game = g.id));
   when 'ad_stop' then perform twax.need(lvl >= 1 or exists (select 1 from twax.ads where game = g.id and who = me.id), 'You can''t stop that ad.'); delete from twax.ads where game = g.id; perform twax.poke('twax:all', 'games');
   when 'casino' then return twax.casino(me, b);
-  when 'vids', 'vid', 'vid_mine', 'vid_post', 'vid_view', 'vid_like', 'vid_delete', 'live_start', 'live_beat', 'live_stop', 'live_end' then return twax.vidz(me, action, b);
+  when 'vids', 'vid', 'vid_mine', 'vid_post', 'vid_view', 'vid_like', 'vid_delete', 'live_start', 'live_beat', 'live_stop', 'live_end', 'live_say', 'live_give', 'live_log', 'live_unsay' then return twax.vidz(me, action, b);
   when 'typing' then -- Only for Twexts and limited chats: tells the people who may see them. Open chats don't need the database.
     if t.id is not null then if t.id <> me.id and not t.banned and not exists (select 1 from twax.blocks where (who = me.id and blocked = t.id) or (who = t.id and blocked = me.id)) then perform twax.poke('twax:user:' || t.id, 'typing', jsonb_build_object('who', me.id, 'on', coalesce((b ->> 'on')::boolean, true))); end if;
     elsif c.id is not null and c.access > 0 then for t in select * from twax.users u where u.id <> me.id and not u.banned and twax.opens(u, c.access, c.owner) limit 60 loop perform twax.poke('twax:user:' || t.id, 'typing', jsonb_build_object('who', me.id, 'c', c.id, 'on', coalesce((b ->> 'on')::boolean, true))); end loop; end if;
