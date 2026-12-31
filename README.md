@@ -13,11 +13,13 @@ Twaxitivity has its own Supabase project, set in `docs/config.js`. To use anothe
 
 ## Games that come with it
 
-`docs/play` has Car Slingers, Skyline Obby, Block Duel, Sky Strike, Corner Store, Drip Kart, Drip Defense, Paint Panic, Bomb Tag, Disaster Island, Drip Golf, Deep Catch, Space Suspects, Snowfall Post and Cloud Machine.
+`docs/play` has Car Slingers, Skyline Obby, Block Duel, Sky Strike, Corner Store, Drip Kart, Drip Defense, Paint Panic, Bomb Tag, Disaster Island, Drip Golf, Deep Catch, Space Suspects, Snowfall Post, Twaxillion and Cloud Machine.
 
 **Vidz** (`docs/vidz.js`, `record.js`, `edit.js`, `live.js`) lets people record their screen, post it and stream. Recordings are kept in a private Supabase Storage bucket that `setup.sql` makes, for members only: up to 5 minutes and 45 MB each, 8 per person, 900 MB in all. Streams go straight between browsers and are never stored. Staff can delete videos and stop streams, and the owner can turn Vidz off. Streams have a chat, and viewers can donate points to the streamer (accounts older than one day). Viewers on networks that block direct video get smaller video through Supabase (`docs/relay.js`).
 
 **Ads** (`docs/ads.js`): in the shop, people can buy an ad for a game they made. It goes in the first row of Games and in the sliding banner inside the chats. The owner sets the price and the number of hours in the shop, and staff can stop an ad in the shop.
+
+**Gamepasses** (`docs/passes.js`): creators sell them inside their games. `pass_buy` in `setup.sql` gives 80% to the creator, shares 10% between the admins and up, and the last 10% is gone. `play_beat` counts how long people play and pays the creator 20 points for every 5 minutes.
 
 The **Casino** (`docs/casino.js`) is part of the site itself. `twax.casino` in `setup.sql` makes every result, so nobody can cheat from the page. The house keeps between 5% and 20% in every game. In the coin flip people agree to 5 flips for 20% of all their points each, win 45% of them, and can be up at most 2,000 points a day. On the **Staff** page the owner can close it and set the biggest bet and the most anyone can lose in 24 hours. Car Slingers and Cloud Machine stand alone, Snowfall Post uses `three.js` (parts of three.js, MIT license), and the rest share `engine.js`, a small 3D engine. They run in the same sandbox as player-made games. `party.js` is the shared multiplayer for Paint Panic, Bomb Tag, Disaster Island and Space Suspects (which has lobbies and no bots): one player's browser is the host, and another takes over if they leave or hide the tab.
 

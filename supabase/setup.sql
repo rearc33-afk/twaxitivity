@@ -600,7 +600,7 @@ insert into twax.settings values ('owner_code', upper(substr(replace(gen_random_
 update twax.settings set value = '' where key = 'email_domain'; -- Any email can sign up. People confirm it with a code.
 update twax.settings set value = '' where key = 'resend_key' and value like 'xkeysib-%'; -- Only Resend keys are used.
 delete from twax.settings where key = 'ai_daily';
-insert into twax.settings values ('setup_version', '16') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
+insert into twax.settings values ('setup_version', '17') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
 
 create table if not exists twax.users (
   id uuid primary key references auth.users on delete cascade,
@@ -718,7 +718,8 @@ insert into twax.games (title, about, url, image, published, pays) values
   ('Drip Golf', 'Twelve holes of mini golf with windmills, portals, ice and bumpers. Pays 4 to 20 points a hole and 25 for finishing.', 'https://rearc33-afk.github.io/twaxitivity/play/golf.html', 'img/golf.jpg', true, true),
   ('Deep Catch', 'A fishing game with 25 kinds of fish in five places. Sell your catch, buy better gear and work your way down to The Deep. Pays 8 to 28 points for each new fish.', 'https://rearc33-afk.github.io/twaxitivity/play/fish.html', 'img/fish.jpg', true, true),
   ('Space Suspects', 'Someone on this space station is an impostor. Make a lobby, share the code with 4 to 10 friends, do your tasks, call meetings and vote out whoever did it. Real players only. Pays 3 points a task and 25 for winning.', 'https://rearc33-afk.github.io/twaxitivity/play/suspects.html', 'img/suspects.jpg', true, true),
-  ('Snowfall Post', 'You are a cat with a mail van. Drive through a snowy little valley and carry packages to your neighbors before the northern lights come out. No rush, just warm windows, a soft radio and slippery roads. Pays 4 points a package and 15 for finishing the day.', 'https://rearc33-afk.github.io/twaxitivity/play/post.html', 'img/post.jpg', true, true)
+  ('Snowfall Post', 'You are a cat with a mail van. Drive through a snowy little valley and carry packages to your neighbors before the northern lights come out. No rush, just warm windows, a soft radio and slippery roads. Pays 4 points a package and 15 for finishing the day.', 'https://rearc33-afk.github.io/twaxitivity/play/post.html', 'img/post.jpg', true, true),
+  ('Twaxillion', 'Seven questions, 25 seconds each. Any right answer counts, but the rarer it is, the deeper you dive. A new dive every day, practice whenever you want, and lobbies with codes for up to 16 friends. Pays 5 to 40 points for the daily dive.', 'https://rearc33-afk.github.io/twaxitivity/play/twaxillion.html', 'img/twaxillion.jpg', true, true)
   on conflict do nothing;
 
 -- New descriptions, unless the owner already wrote their own.
@@ -883,6 +884,16 @@ declare n text := twax.words(body, 'name', 3, 18, 'Your username'); code text :=
   insert into twax.users (id, name, color, role, approved) values (uid, n, coalesce(body ->> 'color', '#2f6bff'), case when boss then 'owner' else 'member' end, boss);
   perform twax.poke('twax:all', 'people'); return null; end $$;
 
+-- Gamepasses: bought once with points inside a game. Removed ones are kept, so nobody loses what they paid for if they come back.
+create table if not exists twax.passes (id bigint generated always as identity primary key, game uuid not null references twax.games on delete cascade, name text not null check (length(name) between 1 and 30), about text not null default '' check (length(about) <= 150), icon text not null default '⭐' check (length(icon) <= 8), price int not null check (price between 1 and 100000), live boolean not null default true, pos int not null default 0);
+create unique index if not exists passes_name on twax.passes (game, lower(name));
+create table if not exists twax.pass_sales (pass bigint not null references twax.passes on delete cascade, who uuid not null references twax.users on delete cascade, price int not null, got bigint not null, at timestamptz not null default now(), primary key (pass, who)); -- got: what the creator received, in cents
+-- How long people played, counted by the database while their game is open. beats: the game someone has open now.
+create table if not exists twax.playtime (who uuid not null references twax.users on delete cascade, game uuid not null references twax.games on delete cascade, secs bigint not null default 0, day date not null default current_date, today int not null default 0, primary key (who, game));
+create table if not exists twax.beats (who uuid primary key references twax.users on delete cascade, game uuid not null references twax.games on delete cascade, last timestamptz not null default now());
+revoke all on twax.passes, twax.pass_sales, twax.playtime, twax.beats from public, anon, authenticated;
+-- Who earns from a game: whoever made it. The owner earns from games they added by link, but not from Twaxitivity's own.
+create or replace function twax.maker(g twax.games) returns uuid language sql stable set search_path = '' as $$ select coalesce(g.author, case when not g.pays then (select id from twax.users where role = 'owner' limit 1) end) $$;
 create or replace function twax.game_json(g twax.games) returns jsonb language sql stable set search_path = '' as $$
   select jsonb_build_object('id', g.id, 'title', g.title, 'about', g.about, 'icon', g.icon, 'color', g.color, 'url', g.url, 'image', g.image, 'keys', g.save_keys, 'author', g.author, 'published', g.published, 'plays', g.plays, 'at', g.at, 'updated', g.updated, 'news', g.news, 'pays', g.pays, 'paid', g.paid, 'studio', coalesce(g.html like '<!--TWAX STUDIO-->%', false), 'undo', g.old_html is not null or g.code is not null, 'coded', g.code is not null, 'pic', g.pic) $$;
 
@@ -896,7 +907,7 @@ create or replace function twax.state(me twax.users) returns jsonb language sql 
     'calls', (select coalesce(jsonb_agg(jsonb_build_object('who', who, 'channel', channel)), '[]') from twax.calls k where seen > now() - interval '45 seconds' and (select twax.opens(me, h.access, h.owner) from twax.channels h where h.id = k.channel)),
     'dms', (select coalesce(jsonb_agg(jsonb_build_object('who', o.other, 'last', o.last, 'text', (select case when deleted then '' else left(body, 120) end from twax.dms where id = o.last), 'unread', o.last > coalesce((select d.last from twax.dm_read d where d.who = me.id and d.other = o.other), 0) and (select author from twax.dms where id = o.last) <> me.id) order by o.last desc), '[]') from (select case when lo = me.id then hi else lo end as other, max(id) as last from twax.dms where me.id in (lo, hi) group by 1) o join twax.users u on u.id = o.other and not u.banned),
     'blocked', (select coalesce(jsonb_agg(blocked), '[]') from twax.blocks where who = me.id),
-    'gameCost', twax.setting('game_cost')::int, 'emails', twax.mails_on(), 'emailsAll', twax.mails_all(), 'thirdsMax', twax.setting('thirds_max')::int, 'playCap', twax.setting('play_cap')::int, 'casino', twax.setting('casino') = 'on', 'vidz', twax.setting('vidz') = 'on', 'liveChat', true, 'ogs', true,
+    'gameCost', twax.setting('game_cost')::int, 'emails', twax.mails_on(), 'emailsAll', twax.mails_all(), 'thirdsMax', twax.setting('thirds_max')::int, 'playCap', twax.setting('play_cap')::int, 'casino', twax.setting('casino') = 'on', 'vidz', twax.setting('vidz') = 'on', 'liveChat', true, 'ogs', true, 'passes', true,
     'adPrice', twax.setting('ad_price')::int, 'adHours', twax.setting('ad_hours')::int, 'ads', (select coalesce(jsonb_agg(jsonb_build_object('game', a.game, 'who', a.who, 'until', a.until) order by a.at), '[]') from twax.ads a join twax.games g on g.id = a.game and g.published and not g.removed join twax.users u on u.id = a.who and not u.banned where a.until > now()),
     'lives', (select coalesce(jsonb_agg(jsonb_build_object('who', l.who, 'title', l.title, 'at', l.at) order by l.at), '[]') from twax.lives l join twax.users u on u.id = l.who and not u.banned where l.seen > now() - interval '45 seconds'),
     'events', (select coalesce(jsonb_agg(jsonb_build_object('id', e.id, 'title', e.title, 'about', e.about, 'channel', e.channel, 'starts', e.starts, 'mins', e.mins, 'by', e.by_who, 'staff', h.access > 0, 'going', (select coalesce(jsonb_agg(a.who), '[]') from twax.answers a join twax.users u on u.id = a.who and not u.banned where a.event = e.id and a.going), 'mine', (select a.going from twax.answers a where a.event = e.id and a.who = me.id), 'paid', exists (select 1 from twax.attended d where d.event = e.id and d.who = me.id)) order by e.starts), '[]') from twax.events e join twax.channels h on h.id = e.channel where e.starts + e.mins * interval '1 minute' > now() and twax.opens(me, h.access, h.owner)),
@@ -1073,7 +1084,7 @@ declare lvl int := twax.rank(me.role); v twax.vids; p text; n bigint; t text; o 
   end case; return '{}'; end $$;
 
 create or replace function twax.handle(me twax.users, action text, b jsonb) returns jsonb language plpgsql set search_path = '' as $$
-declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channels; m twax.messages; v text; w text; i bigint; ok boolean; ev twax.events; at_time timestamptz; it twax.items; o twax.orders; k twax.checks; j jsonb; begin
+declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channels; m twax.messages; v text; w text; i bigint; ok boolean; was bigint; day0 bigint; ps twax.passes; ev twax.events; at_time timestamptz; it twax.items; o twax.orders; k twax.checks; j jsonb; begin
   if b ? 'user' then select * into t from twax.users where id = (b ->> 'user')::uuid; perform twax.need(t.id is not null, 'That person is no longer here.'); end if;
   if b ? 'game' then select * into g from twax.games where id = (b ->> 'game')::uuid and not removed; perform twax.need(g.id is not null and (g.published or g.author = me.id), 'That game is no longer here.'); end if;
   if b ? 'channel' then select * into c from twax.channels where id = (b ->> 'channel')::bigint; perform twax.need(c.id is not null, 'That channel is gone.'); perform twax.need(action in ('call_beat', 'call_leave') or twax.opens(me, c.access, c.owner), 'You can''t open that channel.'); end if;
@@ -1234,7 +1245,29 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
   -- Games
   when 'play' then
     insert into twax.plays (who, game) values (me.id, g.id) on conflict (who, game) do update set times = twax.plays.times + 1, last = now(); update twax.games set plays = plays + 1 where id = g.id;
-    return jsonb_build_object('html', coalesce(g.html, g.code), 'save', (select jsonb_build_object('data', data, 'at', at) from twax.saves where who = me.id and game = g.id));
+    return jsonb_build_object('html', coalesce(g.html, g.code), 'save', (select jsonb_build_object('data', data, 'at', at) from twax.saves where who = me.id and game = g.id), 'passes', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'about', p.about, 'icon', p.icon, 'price', p.price, 'owned', twax.maker(g) = me.id or exists (select 1 from twax.pass_sales s where s.pass = p.id and s.who = me.id)) order by p.pos, p.id), '[]') from twax.passes p where p.game = g.id and p.live));
+  when 'play_beat' then -- Sent every minute while a game is open. Every 5 minutes pay its creator 20 points. At most 4 hours a day for each player and game.
+    perform pg_advisory_xact_lock(772, hashtext(me.id::text)); select last into at_time from twax.beats where who = me.id and game = g.id; insert into twax.beats (who, game) values (me.id, g.id) on conflict (who) do update set game = excluded.game, last = now();
+    if at_time > now() - interval '150 seconds' and twax.maker(g) is distinct from me.id and twax.maker(g) is not null then
+      insert into twax.playtime (who, game) values (me.id, g.id) on conflict (who, game) do update set day = current_date, today = case when twax.playtime.day = current_date then twax.playtime.today else 0 end returning secs, today into was, day0;
+      i := greatest(0, least(90, floor(extract(epoch from now() - at_time))::bigint, 14400 - day0)); update twax.playtime set secs = was + i, today = day0 + i where who = me.id and game = g.id;
+      if (was + i) / 300 > was / 300 then perform twax.reward(twax.maker(g), 2000, 'People playing ' || g.title); end if;
+    end if;
+  when 'passes' then
+    ok := twax.maker(g) = me.id; return jsonb_build_object('mine', coalesce(ok, false), 'list', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'about', p.about, 'icon', p.icon, 'price', p.price, 'owned', exists (select 1 from twax.pass_sales s where s.pass = p.id and s.who = me.id), 'sold', case when ok then (select count(*) from twax.pass_sales s where s.pass = p.id) end) order by p.pos, p.id), '[]') from twax.passes p where p.game = g.id and p.live))
+      || case when ok then jsonb_build_object('mins', (select coalesce(sum(secs), 0) / 60 from twax.playtime where game = g.id), 'played', (select coalesce(sum(floor(secs / 300)), 0) * 20 from twax.playtime where game = g.id), 'sales', (select coalesce(sum(s.got), 0)::bigint / 10 from twax.pass_sales s join twax.passes p on p.id = s.pass where p.game = g.id)) else '{}' end;
+  when 'passes_put' then -- The creator's whole list. One with the same name stays the same pass, so its buyers keep it.
+    perform twax.need(twax.maker(g) = me.id, 'That isn''t your game.'); perform twax.need(coalesce(g.html, g.code) is not null, 'Paste the code of your game first.'); perform twax.need(jsonb_typeof(b -> 'passes') = 'array' and jsonb_array_length(b -> 'passes') <= 10, 'A game can have 10 gamepasses.');
+    update twax.passes set live = false where game = g.id; i := 0;
+    for j in select value from jsonb_array_elements(b -> 'passes') loop
+      i := i + 1; perform twax.need(coalesce(j ->> 'price', '') ~ '^\d{1,6}$' and (j ->> 'price')::int between 1 and 100000, 'A gamepass costs 1 to 100,000 points.');
+      insert into twax.passes (game, name, about, icon, price, pos) values (g.id, twax.words(j, 'name', 1, 30, 'The name of a gamepass'), twax.words(j, 'about', 0, 150, 'What it does'), coalesce(nullif(left(j ->> 'icon', 8), ''), '⭐'), (j ->> 'price')::int, i) on conflict (game, lower(name)) do update set name = excluded.name, about = excluded.about, icon = excluded.icon, price = excluded.price, pos = excluded.pos, live = true;
+    end loop;
+  when 'pass_buy' then -- 80% goes to the creator, 10% is shared by the admins and up, and the last 10% is gone.
+    perform pg_advisory_xact_lock(772, hashtext(me.id::text)); select * into ps from twax.passes where id = (b ->> 'pass')::bigint and live; perform twax.need(ps.id is not null, 'That gamepass is not for sale any more.'); select * into g from twax.games where id = ps.game and published and not removed; perform twax.need(g.id is not null, 'That game is no longer here.');
+    perform twax.need(twax.maker(g) <> me.id, 'You made this game, so you already have all its gamepasses.'); perform twax.need(not exists (select 1 from twax.pass_sales where pass = ps.id and who = me.id), 'You already own this gamepass.'); perform twax.need((b ->> 'price')::int = ps.price, 'The price just changed to ' || ps.price || ' points. Try again.'); perform twax.need(me.created_at < now() - interval '1 day', 'New accounts can buy gamepasses after one day.');
+    perform twax.spend(me.id, ps.price, 'Gamepass ' || ps.name || ' in ' || g.title); insert into twax.pass_sales (pass, who, price, got) values (ps.id, me.id, ps.price, ps.price * 80::bigint); perform twax.reward(twax.maker(g), ps.price * 80::bigint, 'Sold the gamepass ' || ps.name);
+    select ps.price * 10::bigint / nullif(count(*), 0) into i from twax.users where twax.rank(role) >= 1 and not banned; if i > 0 then for t in select * from twax.users where twax.rank(role) >= 1 and not banned loop perform twax.reward(t.id, i, 'Your share of a gamepass sale'); end loop; end if;
   when 'save' then
     perform twax.need(octet_length((b -> 'data')::text) <= 262144, 'That save is too big to sync.'); perform twax.need(jsonb_typeof(b -> 'data') is not null, 'Nothing to save.'); insert into twax.saves (who, game, data) values (me.id, g.id, b -> 'data') on conflict (who, game) do update set data = excluded.data, at = now(); return (select jsonb_build_object('ok', true, 'at', at) from twax.saves where who = me.id and game = g.id);
   when 'game_put' then -- Create or update a game you made.
@@ -1256,7 +1289,7 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
     if w like 'https://%' then update twax.games set image = w where id = g.id; w := null; elsif w is null and g.pic = 0 then update twax.games set image = null where id = g.id; end if;
     if w is null then delete from twax.game_pics where game = g.id; else insert into twax.game_pics values (g.id, w) on conflict (game) do update set data = excluded.data; end if; update twax.games set pic = case when w is null then 0 else greatest(pic + 1, extract(epoch from now())::int) end where id = g.id; perform twax.poke('twax:all', 'games');
   when 'game_pics' then perform twax.need(jsonb_typeof(b -> 'ids') = 'array' and jsonb_array_length(b -> 'ids') <= 40, 'Too many pictures at once.'); return (select coalesce(jsonb_object_agg(p.game, p.data), '{}') from twax.game_pics p join twax.games x on x.id = p.game and not x.removed and (x.published or x.author = me.id) where p.game::text in (select jsonb_array_elements_text(b -> 'ids')));
-  when 'game_html' then perform twax.need(g.author = me.id, 'That isn''t your game.'); return to_jsonb(g.html);
+  when 'game_html' then perform twax.need(g.author = me.id or twax.maker(g) = me.id, 'That isn''t your game.'); return to_jsonb(coalesce(g.html, g.code));
   -- Adding a game by its Render link: check it, then charge for it.
   when 'game_check' then
     v := regexp_replace(lower(btrim(coalesce(b ->> 'url', ''))), '^http://', 'https://'); if v !~ '^https://' then v := 'https://' || v; end if; v := substring(v from '^https://([a-z0-9][a-z0-9-]{0,62}\.onrender\.com)(?:[/?#:]|$)'); perform twax.need(v is not null, 'Paste your Render link. It looks like https://my-game.onrender.com'); v := 'https://' || v || '/';
