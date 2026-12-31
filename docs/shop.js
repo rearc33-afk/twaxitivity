@@ -1,5 +1,5 @@
 // The shop. The owner adds and deletes items; every purchase goes to the admins chat and to the owner's email.
-import { api, h, act, toast, form, box, shut, confirmBox, icon, rank, savedBy } from './lib.js';
+import { api, h, act, toast, form, box, shut, confirmBox, icon, rank, savedBy, failed } from './lib.js';
 export const pts = (n) => `${Number(n).toLocaleString('en-US')} point${+n === 1 ? '' : 's'}`;
 const day = (t) => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' }), have = (app) => Math.floor((app.wallet?.cash || 0) / 100), STATUS = { new: 'Waiting', done: 'Done', refunded: 'Refunded' };
 const pic = (i) => h('span', { class: 'thumb' }, i.image ? h('img', { src: i.image, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (e) => e.target.replaceWith(i.icon) }) : i.icon);
@@ -20,7 +20,7 @@ function advertise(app, load) {
 export function shopPage(app) {
   const el = h('div', { class: 'page' }, h('p', { class: 'dim' }, 'Loading...')), me = rank(app.me.role);
   const load = async () => {
-    let s; try { s = await api('shop'); } catch (e) { el.replaceChildren(h('p', { class: 'note' }, /Unknown action/.test(e.message) ? 'The shop is not set up yet. The owner needs to run the newest setup.sql in Supabase.' : e.message)); return; }
+    let s; try { s = await api('shop'); } catch (e) { if (!el.ready) el.replaceChildren(...failed(/Unknown action/.test(e.message) ? new Error('The shop is not set up yet. The owner needs to run the newest setup.sql in Supabase.') : e, load)); return; } el.ready = true;
     const buy = (i) => (have(app) < i.price ? box(h('h2', {}, 'Not enough points'), h('p', {}, `${i.name} costs ${pts(i.price)} and you have ${pts(have(app))}. Claim your 3rds, play games or join events to get more.`), h('div', { class: 'row' }, h('a', { class: 'btn go', href: '#/profile/' + app.me.id, onclick: shut }, '3rds reward'))) : form(`Buy ${i.name}?`, [['note', 'Note for the owner (optional)', { max: 200 }]], `Buy for ${pts(i.price)}`, async (d) => { const r = await api('buy', { item: i.id, price: i.price, note: d.note }); setTimeout(() => { bought(app, i, r); app.refresh().catch(() => {}); }); }, `You will have ${pts(have(app) - i.price)} left.`));
     const settle = (o, status) => act(async () => { await api('order', { order: o.id, status }); toast(status === 'done' ? 'Marked as done.' : 'Refunded.'); await load(); });
     el.replaceChildren(...[h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', {}, 'Shop'), h('p', { class: 'dim' }, `You have ${pts(have(app))}. A point is $1 of your market cash.`)), me === 3 && h('button', { class: 'btn go', onclick: () => form('Add an item', fields(), 'Add item', async (d) => { await api('item_add', d); toast(`${d.name} is in the shop.`); await load(); }) }, 'Add item')),

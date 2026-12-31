@@ -10,14 +10,19 @@
 <meta name="description" content="Play games, make your own, and hang out.">
 <link rel="icon" href="logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
-<script src="supabase.js" defer></script>
-<script type="module" src="app.js"></script>
 </head>
 <body>
-<div id="app"></div>
+<div id="app" class="opening boot"><img src="logo.svg" alt="" width="64"><p class="dim">Loading...</p></div>
+<script>
+// If a file gets lost on the way, load the page again (twice at most), then offer a button.
+function lost() { var n = +sessionStorage.getItem("twax.lost") || 0, a = document.querySelector("#app.boot"); if (!a) return; if (n < 2) { sessionStorage.setItem("twax.lost", n + 1); setTimeout(function () { location.reload(); }, 1500); return; } sessionStorage.removeItem("twax.lost"); a.innerHTML = '<img src="logo.svg" alt="" width="64"><p>Twaxitivity did not load. Check your connection.</p><button class="btn go" onclick="location.reload()">Try again</button>'; }
+addEventListener("error", function (e) { if (e.target && e.target.tagName === "SCRIPT") lost(); }, true); setTimeout(function () { if (document.querySelector("#app.boot")) lost(); else sessionStorage.removeItem("twax.lost"); }, 20000);
+</script>
 <div id="player" hidden></div>
 <dialog id="box"></dialog>
 <div id="toast" role="status" popover="manual"></div>
+<script src="supabase.js" defer></script>
+<script type="module" src="app.js"></script>
 <noscript>Twaxitivity needs JavaScript turned on.</noscript>
 </body>
 </html>

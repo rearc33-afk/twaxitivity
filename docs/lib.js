@@ -12,12 +12,23 @@ export function h(tag, props = {}, ...kids) {
 }
 const P = { play: 'M7 4.5l12 7.5-12 7.5z', pause: 'M8 5v14M16 5v14', vid: 'M3 6h12v12H3zM15 10.5l6-3.5v10l-6-3.5z', image: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 8.5h.01', games: 'M7 7h10a5 5 0 0 1 5 5v2a4 4 0 0 1-7 2.6H9A4 4 0 0 1 2 14v-2a5 5 0 0 1 5-5zM8 10v4M6 12h4M16 11h.01M18 13h.01', chat: 'M4 5h16v11H9l-5 4z', make: 'M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3', staff: 'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z', mic: 'M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3', cam: 'M3 7h12v10H3zM15 11l6-3v8l-6-3', screen: 'M3 5h18v11H3zM9 20h6M12 16v4', leave: 'M3 14c5-5 13-5 18 0l-3 3-4-2v-3h-4v3l-4 2z', trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', x: 'M6 6l12 12M18 6L6 18', full: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', search: 'M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM16 16l5 5', call: 'M5 4h4l2 5-3 2a12 12 0 0 0 5 5l2-3 5 2v4c0 1-1 2-2 2C10 21 3 14 3 6c0-1 1-2 2-2z', plus: 'M12 5v14M5 12h14', event: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', market: 'M3 20h18M4 15l5-5 4 3 7-8M15 5h5v5', person: 'M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM4 21c0-5 4-7 8-7s8 2 8 7', shop: 'M5 8h14l1 12H4zM9 11V7a3 3 0 0 1 6 0v4', invite: 'M10 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM3 20c0-4 3-6 7-6 2 0 3.5.5 4.7 1.4M18 14v7M14.5 17.5h7', send: 'M4 4l17 8-17 8 3-8zM7 12h7', cog: 'M12 9a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', kick: 'M10 4H4v16h6M9 12h11M16 8l4 4-4 4' };
 export const icon = (n) => h('svg', { viewBox: '0 0 24 24', class: 'ic', 'aria-hidden': 'true' }, h('path', { d: P[n] }));
+// These only look things up, so they can safely be asked again after a hiccup, and don't wait forever for an answer.
+const LOOKS = new Set(['state', 'page', 'shop', 'messages', 'dm_list', 'vids', 'vid_view', 'staff', 'email_of', 'market_pass']);
 export async function api(action, body = {}) {
-  const { data, error } = await sb.rpc('twax', { action, body });
-  if (error) throw new Error(error.code === 'PGRST202' ? "Twaxitivity's database isn't set up yet. The owner needs to run setup.sql in Supabase." : error.code === 'P0001' ? error.message : /fetch|network/i.test(error.message) ? "Can't reach Twaxitivity. Check your connection." : 'Something went wrong. Try again.');
+  const look = LOOKS.has(action) || (action === 'casino' && !Object.keys(body).length); let data, error, status, down;
+  for (let i = 0; ; i++) {
+    const ask = sb.rpc('twax', { action, body }); ({ data, error, status } = await (look && AbortSignal.timeout ? ask.abortSignal(AbortSignal.timeout(9000)) : ask));
+    down = !!error && (!status || status === 408 || status === 429 || status >= 502); if (!down || !look || i === 2) break; await new Promise((ok) => setTimeout(ok, 500 + i * 1200 + Math.random() * 400));
+  }
+  if (error) throw new Error(down ? "Can't reach Twaxitivity. Check your connection." : error.code === 'PGRST202' ? "Twaxitivity's database isn't set up yet. The owner needs to run setup.sql in Supabase." : error.code === 'P0001' ? error.message : /fetch|network/i.test(error.message) ? "Can't reach Twaxitivity. Check your connection." : 'Something went wrong. Try again.');
   if (typeof data?.banned === 'string') { dispatchEvent(new CustomEvent('twax-banned', { detail: data.banned })); throw Object.assign(new Error('This account is banned.'), { banned: true }); }
   return data;
 }
+// A page that could not be loaded, with a way to try again.
+export const failed = (e, again) => [h('p', { class: 'note' }, e.message), h('button', { class: 'btn', onclick: act(async () => { await again(); }) }, 'Try again')];
+// A piece of a page that says where someone is. It is drawn again each time that changes.
+export function whereabouts(tag, props, draw) { const el = h(tag, { ...props, 'data-where': '' }); el.where = () => { const k = draw(); el.replaceChildren(...[k].flat(9).filter((x) => x != null && x !== false)); el.hidden = !el.childNodes.length; }; el.where(); return el; }
+export const drawWhere = () => { for (const e of document.querySelectorAll('[data-where]')) e.where?.(); };
 let tt, toastAt = 0, toastFor = 0; const unToast = () => { clearTimeout(tt); try { $('#toast').hidePopover(); } catch { /* closed */ } };
 export function toast(msg) { const t = $('#toast'); t.textContent = msg; try { t.hidePopover(); } catch { /* not open */ } t.showPopover?.(); clearTimeout(tt); toastAt = Date.now(); toastFor = msg.length < 12 ? 2000 : 4500; tt = setTimeout(unToast, toastFor); }
 // A note doesn't follow you to another page, and doesn't hang around because the browser paused its timer in the background.
