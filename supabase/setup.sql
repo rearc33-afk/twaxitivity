@@ -604,7 +604,7 @@ insert into twax.settings values ('owner_code', upper(substr(replace(gen_random_
 update twax.settings set value = '' where key = 'email_domain'; -- Any email can sign up. People confirm it with a code.
 update twax.settings set value = '' where key = 'resend_key' and value like 'xkeysib-%'; -- Only Resend keys are used.
 delete from twax.settings where key = 'ai_daily';
-insert into twax.settings values ('setup_version', '26') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
+insert into twax.settings values ('setup_version', '27') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
 
 create table if not exists twax.users (
   id uuid primary key references auth.users on delete cascade,
@@ -735,6 +735,7 @@ insert into twax.games (title, about, url, image, published, pays) values
   ('Sunny Acres', 'Your own little farm. Grow 14 crops through four seasons, raise animals, cook, fill orders, win the fair and save up to light the old lighthouse again. Pays points for levels, goals, orders and ribbons, and 60 for the lighthouse.', 'https://rearc33-afk.github.io/twaxitivity/play/acres.html', 'img/acres.jpg', true, true),
   ('Beam Lab', 'Turn mirrors until every crystal glows. 90 laser puzzles with splitters, colors, filters and portals, plus a new puzzle every day. Pays 2 to 10 points a level and 11 to 20 for the daily puzzle.', 'https://rearc33-afk.github.io/twaxitivity/play/beam.html', 'img/beam.jpg', true, true),
   ('Goal Rush', '3D football with no rules. Three minutes, first to five, four arenas. Fill your fire shot and knock everyone over. Play with friends, and bots fill in. Pays 3 points a goal, 12 for winning and 4 for playing.', 'https://rearc33-afk.github.io/twaxitivity/play/goal.html', 'img/goal.jpg', true, true),
+  ('Afermitive', 'Work at a law firm. Defend clients in court, take liars to trial as a prosecutor, or check house sales as a real estate lawyer. Read the papers, find the two lines that can''t both be true, shout objection, and rise from Intern to Name Partner. With a 15 day story, and an office to fill with nice things. Pays 5 points a file, 15 a won trial, 20 a promotion and 60 for the story.', 'https://rearc33-afk.github.io/twaxitivity/play/afermitive.html', 'img/afermitive.jpg', true, true),
   ('Ski Resort Tycoon', 'Build your own ski resort by placing everything yourself: over 45 buildings, lifts and decorations, and ski runs you draw down the mountain. Balance power, tickets, food, beds and fun so more guests come. Then ride up and ski down with jumps and tricks. Other players build right next to you. Pays 3 points a ski run and 10 to 75 for guest goals.', 'https://rearc33-afk.github.io/twaxitivity/play/ski.html', 'img/ski.jpg', true, true)
   on conflict do nothing;
 

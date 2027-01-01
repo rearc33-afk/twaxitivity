@@ -20,7 +20,8 @@ const NEW = [ // file in play/, name, what it is about
   ['acres', 'Sunny Acres', 'Your own little farm. Grow 14 crops through four seasons, raise animals, cook, fill orders, win the fair and save up to light the old lighthouse again.'],
   ['beam', 'Beam Lab', 'Turn mirrors until every crystal glows. 90 laser puzzles with splitters, colors, filters and portals, plus a new puzzle every day.'],
   ['goal', 'Goal Rush', '3D football with no rules. Three minutes, first to five, four arenas. Fill your fire shot and knock everyone over. Play with friends, and bots fill in.'],
-  ['ski', 'Ski Resort Tycoon', 'Build your own ski resort by placing everything yourself: over 45 buildings, lifts and decorations, and ski runs you draw down the mountain. Balance power, tickets, food, beds and fun so more guests come. Then ride up and ski down with jumps and tricks. Other players build right next to you.']];
+  ['ski', 'Ski Resort Tycoon', 'Build your own ski resort by placing everything yourself: over 45 buildings, lifts and decorations, and ski runs you draw down the mountain. Balance power, tickets, food, beds and fun so more guests come. Then ride up and ski down with jumps and tricks. Other players build right next to you.'],
+  ['afermitive', 'Afermitive', 'Work at a law firm. Defend clients in court, take liars to trial as a prosecutor, or check house sales as a real estate lawyer. Read the papers, find the two lines that can\'t both be true, shout objection, and rise from Intern to Name Partner. With a 15 day story, and an office to fill with nice things.']];
 const SITE = 'https://rearc33-afk.github.io/twaxitivity/play/', has = (l, k) => l.some((g) => (g.url || '').endsWith(`/play/${k}.html`));
 // Gamepasses of games the database doesn't know yet. Nobody can buy them until it does, but the owner already has them.
 const all = (l) => l.map(([name, about, icon, price, stack]) => ({ name, about, icon, price, stack: !!stack, owned: true, times: 1 }));
