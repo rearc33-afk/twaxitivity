@@ -113,6 +113,9 @@ create table if not exists market.hits (key text primary key, n int not null, un
 -- Money handed out as rewards or spent in the shop, so the books can still be checked.
 create table if not exists market.grants (id bigint generated always as identity primary key, user_id bigint not null references market.users(id), amount bigint not null, at bigint not null);
 alter table market.grants drop constraint if exists grants_amount_check; -- Below zero is money spent on Twaxitivity.
+-- Money is stored in cents, but everyone only ever has whole points (100 cents). What is left over waits here and is paid once it makes a whole point.
+alter table market.users add column if not exists change bigint not null default 0;
+alter table market.holdings add column if not exists carry bigint not null default 0;
 
 
 -- ---------- small helpers ----------
@@ -149,6 +152,7 @@ returns bigint language plpgsql set search_path = '' as $$
 declare n bigint := market.whole(body, field);
 begin
   perform market.need(n >= 100, label || ' must be at least $1.');
+  perform market.need(n % 100 = 0, label || ' must be a whole number, without decimals.');
   return n;
 end $$;
 
@@ -221,10 +225,10 @@ create or replace function market.cash_for(c market.companies, units bigint) ret
 declare whole double precision; rest double precision;
 begin
   if c.status <> 'open' or units <= 0 or c.supply <= 0 then return 0; end if;
-  if units >= c.supply then return c.pot; end if;
+  if units >= c.supply then return c.pot / 100 * 100; end if;
   whole := market.curve(c, c.supply / 10000::double precision);
   rest := market.curve(c, (c.supply - units) / 10000::double precision);
-  return floor((c.pot * (whole - rest)) / whole);
+  return floor((c.pot * (whole - rest)) / whole / 100) * 100; -- whole points; the rest stays in the company
 end $$;
 
 -- ---------- moving money ----------
@@ -247,7 +251,7 @@ begin
   for debt in select id from market.transfers where to_id = who and owed > 0 order by id loop
     -- Read again each time: paying one person can come back round to this account.
     select * into t from market.transfers where id = debt;
-    select least(cash, t.owed) into pay from market.users where id = who;
+    select least(cash, t.owed) / 100 * 100 into pay from market.users where id = who;
     continue when pay <= 0;
     update market.transfers set owed = owed - pay where id = debt;
     perform market.move(who, -pay, 'Returned to ' || market.username_of(t.from_id) || ' (transfer disapproved)');
@@ -271,30 +275,30 @@ end $$;
 -- ---------- payouts ----------
 
 create or replace function market.pay_once(c market.companies) returns void language plpgsql set search_path = '' as $$
-declare total bigint; broke boolean; paid bigint; spare bigint := 0; h record;
+declare total bigint; broke boolean; paid bigint; spare bigint := 0; h record; -- carry: the part of a payout that didn't make a whole point yet
 begin
-  select coalesce(sum((invested - fresh) * 5 / 100), 0) into total from market.holdings where company_id = c.id;
+  select coalesce(sum(((invested - fresh) * 5 / 100 + carry) / 100 * 100), 0) into total from market.holdings where company_id = c.id;
   broke := total > 0 and total >= c.pot;
-  paid := least(total, c.pot);
+  paid := least(total, c.pot / 100 * 100);
   if broke then
     -- The last of the cash is shared out fairly, then the company is finished.
-    select c.pot - sum(div(c.pot::numeric * ((invested - fresh) * 5 / 100), total)) into spare
+    select paid / 100 - sum(div(paid / 100 * (((invested - fresh) * 5 / 100 + carry) / 100 * 100)::numeric, total)) into spare
       from market.holdings where company_id = c.id;
   end if;
   update market.companies set pot = pot - paid,
     status = case when broke then 'broke' else 'open' end,
     next_payout = case when broke then null else c.next_payout + market.every_ms(c.kind) end
     where id = c.id;
-  for h in select user_id, (invested - fresh) * 5 / 100 as due from market.holdings
-      where company_id = c.id and (invested - fresh) * 5 / 100 > 0 order by invested desc, user_id loop
+  for h in select user_id, ((invested - fresh) * 5 / 100 + carry) / 100 * 100 as due from market.holdings
+      where company_id = c.id and (invested - fresh) * 5 / 100 + carry >= 100 order by invested desc, user_id loop
     if broke then
-      perform market.move(h.user_id, div(c.pot::numeric * h.due, total)::bigint + case when spare > 0 then 1 else 0 end, c.ticker || ' payout');
+      perform market.move(h.user_id, (div(paid / 100 * h.due::numeric, total)::bigint + case when spare > 0 then 1 else 0 end) * 100, c.ticker || ' payout');
       spare := spare - 1;
     else
       perform market.move(h.user_id, h.due, c.ticker || ' payout');
     end if;
   end loop;
-  update market.holdings set fresh = 0 where company_id = c.id;
+  update market.holdings set carry = ((invested - fresh) * 5 / 100 + carry) % 100, fresh = 0 where company_id = c.id;
   if paid > 0 then perform market.record_price(c.id); end if;
 end $$;
 
@@ -345,13 +349,13 @@ begin
   perform market.need(h.units >= n, 'You don''t have that many shares.');
   if h.units - n < 100 then n := h.units; end if; -- never leave less than 0.01 of a share behind
   got := market.cash_for(c, n);
-  perform market.need(got > 0, 'Those shares are worth less than a cent.');
+  perform market.need(got > 0, 'Those shares are worth less than $1.');
   update market.companies set supply = supply - n, pot = pot - got,
     next_payout = case when c.supply = n then null else next_payout end where id = c.id;
   if n = h.units then
     delete from market.holdings where user_id = who and company_id = c.id;
   else
-    keep := div(h.invested::numeric * (h.units - n), h.units);
+    keep := div(h.invested::numeric * (h.units - n), h.units * 100::numeric) * 100;
     update market.holdings set units = units - n, invested = keep, fresh = greatest(0, h.fresh - (h.invested - keep))
       where user_id = who and company_id = c.id;
   end if;
@@ -385,7 +389,7 @@ begin
   if body -> 'approve' = 'true' then
     update market.transfers set status = 'approved' where id = t.id;
   elsif body -> 'approve' = 'false' then
-    update market.transfers set status = 'disapproved', owed = amount where id = t.id;
+    update market.transfers set status = 'disapproved', owed = amount / 100 * 100 where id = t.id;
     perform market.settle_debts(t.to_id);
   else
     perform market.need(false, 'Approve or disapprove?');
@@ -423,10 +427,10 @@ end $$;
 create or replace function market.close_company(body jsonb) returns void language plpgsql set search_path = '' as $$
 declare c market.companies := market.live_company(market.whole(body, 'id')); h record; spare bigint;
 begin
-  select c.pot - coalesce(sum(div(c.pot::numeric * units, c.supply)), 0) into spare from market.holdings where company_id = c.id;
-  update market.companies set pot = 0, supply = 0, status = 'closed', next_payout = null where id = c.id;
+  select c.pot / 100 - coalesce(sum(div((c.pot / 100)::numeric * units, c.supply)), 0) into spare from market.holdings where company_id = c.id;
+  update market.companies set pot = case when c.supply > 0 then pot % 100 else pot end, supply = 0, status = 'closed', next_payout = null where id = c.id;
   for h in delete from market.holdings where company_id = c.id returning user_id, units loop
-    perform market.move(h.user_id, div(c.pot::numeric * h.units, c.supply)::bigint + case when spare > 0 then 1 else 0 end, c.ticker || ' closed');
+    perform market.move(h.user_id, (div((c.pot / 100)::numeric * h.units, c.supply)::bigint + case when spare > 0 then 1 else 0 end) * 100, c.ticker || ' closed');
     spare := spare - 1;
   end loop;
 end $$;
@@ -600,7 +604,7 @@ insert into twax.settings values ('owner_code', upper(substr(replace(gen_random_
 update twax.settings set value = '' where key = 'email_domain'; -- Any email can sign up. People confirm it with a code.
 update twax.settings set value = '' where key = 'resend_key' and value like 'xkeysib-%'; -- Only Resend keys are used.
 delete from twax.settings where key = 'ai_daily';
-insert into twax.settings values ('setup_version', '22') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
+insert into twax.settings values ('setup_version', '23') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
 
 create table if not exists twax.users (
   id uuid primary key references auth.users on delete cascade,
@@ -839,15 +843,17 @@ declare w bigint; u twax.users; begin
   insert into market.users (email, username, pass, is_admin, created_at, twax) values ('twax:' || uid, twax.market_name(uid, u.name), '', u.role = 'owner' and not exists (select 1 from market.users where is_admin), market.now_ms(), uid) returning id into w;
   perform market.move(w, 100000, 'Joining money'); perform market.changed(); return w; end $$;
 -- New money comes only from here and from joining.
-create or replace function twax.reward(uid uuid, amount bigint, why text) returns void language plpgsql set search_path = '' as $$
-declare w bigint := twax.wallet(uid); begin perform market.lock(); insert into market.grants (user_id, amount, at) values (w, amount, market.now_ms()); perform market.move(w, amount, why); perform market.changed(); end $$;
+-- Pays whole points and keeps the rest for next time. Returns what was paid.
+drop function if exists twax.reward(uuid, bigint, text);
+create function twax.reward(uid uuid, amount bigint, why text) returns bigint language plpgsql set search_path = '' as $$
+declare w bigint := twax.wallet(uid); pay bigint; begin perform market.lock(); select (u.change + amount) / 100 * 100 into pay from market.users u where u.id = w; update market.users u set change = u.change + amount - pay where u.id = w; if pay > 0 then insert into market.grants (user_id, amount, at) values (w, pay, market.now_ms()); perform market.move(w, pay, why); end if; perform market.changed(); return coalesce(pay, 0); end $$;
 create or replace function twax.worth(w bigint) returns bigint language sql stable set search_path = '' as $$
   select u.cash + coalesce((select sum(market.cash_for(c, h.units)) from market.holdings h join market.companies c on c.id = h.company_id where h.user_id = u.id), 0)::bigint from market.users u where u.id = w $$;
 -- The 3rds reward: ready 8 hours after the last claim, for 20 minutes. Claim it in time and the next one is double, up to a limit. Miss it and the next claim starts over at $100.
 -- How much more each status earns from games, 3rds and events. Not from the Casino or donations.
 create or replace function twax.bonus(role text) returns numeric language sql immutable set search_path = '' as $$ select case role when 'owner' then 1.6 when 'head_admin' then 1.4 when 'admin' then 1.2 when 'og' then 1.2 else 1 end $$;
 create or replace function twax.thirds(uid uuid) returns jsonb language sql stable set search_path = '' as $$
-  select jsonb_build_object('ready', d.last is null or d.last <= now() - interval '8 hours', 'next', d.last + interval '8 hours', 'ends', d.last + interval '8 hours 20 minutes', 'streak', k.s, 'amount', (least(10000 * (2::bigint ^ least(k.s, 30))::bigint, twax.setting('thirds_max')::bigint * 100) * twax.bonus((select role from twax.users where id = uid)))::bigint) from (select 1) one left join twax.daily d on d.who = uid, lateral (select case when d.last > now() - interval '8 hours 20 minutes' then d.streak else 0 end as s) k $$;
+  select jsonb_build_object('ready', d.last is null or d.last <= now() - interval '8 hours', 'next', d.last + interval '8 hours', 'ends', d.last + interval '8 hours 20 minutes', 'streak', k.s, 'amount', (least(10000 * (2::bigint ^ least(k.s, 30))::bigint, twax.setting('thirds_max')::bigint * 100) * twax.bonus((select role from twax.users where id = uid)))::bigint / 100 * 100) from (select 1) one left join twax.daily d on d.who = uid, lateral (select case when d.last > now() - interval '8 hours 20 minutes' then d.streak else 0 end as s) k $$;
 drop function if exists twax.daily_state(uuid);
 create or replace function twax.wallet_json(uid uuid) returns jsonb language sql stable set search_path = '' as $$
   select jsonb_build_object('cash', u.cash, 'worth', twax.worth(u.id), 'thirds', twax.thirds(uid)) from market.users u where u.twax = uid $$;
@@ -1253,15 +1259,15 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
   when 'earn' then -- Points from playing one of Twaxitivity's own games: at most 1 a second of play, 150 at once, and a limit every 24 hours.
     perform twax.need(g.pays, 'That game doesn''t pay points.'); select last into at_time from twax.plays where who = me.id and game = g.id; perform twax.need(at_time > now() - interval '6 hours', 'Start the game first.'); perform pg_advisory_xact_lock(771, hashtext(me.id::text)); i := (b ->> 'points')::numeric; perform twax.need(i between 1 and 1000, 'That is not a score.');
     insert into twax.earned (who, last) values (me.id, at_time) on conflict (who) do update set start = case when twax.earned.start < now() - interval '24 hours' then now() else twax.earned.start end, total = case when twax.earned.start < now() - interval '24 hours' then 0 else twax.earned.total end, last = greatest(twax.earned.last, at_time);
-    select least(i, 150, floor(extract(epoch from now() - e.last))::bigint, twax.setting('play_cap')::bigint - e.total) into i from twax.earned e where who = me.id; i := greatest(i, 0); if i > 0 then update twax.earned set total = total + i, last = now() where who = me.id; perform twax.reward(me.id, (i * 100 * twax.boost(me.id) * twax.bonus(me.role))::bigint, 'Playing ' || g.title); end if;
-    return jsonb_build_object('got', i, 'paid', i * twax.boost(me.id) * twax.bonus(me.role), 'full', (select total >= twax.setting('play_cap')::int from twax.earned where who = me.id), 'cash', (select cash from market.users where twax = me.id));
+    select least(i, 150, floor(extract(epoch from now() - e.last))::bigint, twax.setting('play_cap')::bigint - e.total) into i from twax.earned e where who = me.id; i := greatest(i, 0); was := 0; if i > 0 then update twax.earned set total = total + i, last = now() where who = me.id; was := twax.reward(me.id, (i * 100 * twax.boost(me.id) * twax.bonus(me.role))::bigint, 'Playing ' || g.title); end if;
+    return jsonb_build_object('got', i, 'paid', was / 100, 'full', (select total >= twax.setting('play_cap')::int from twax.earned where who = me.id), 'cash', (select cash from market.users where twax = me.id));
   when 'mail_prefs' then update twax.users set mail_dm = coalesce((b ->> 'dm')::boolean, mail_dm), mail_thirds = coalesce((b ->> 'thirds')::boolean, mail_thirds) where id = me.id;
   when 'market_pass' then i := twax.wallet(me.id); perform twax.need(not (select frozen from market.users where id = i), 'Your market account is frozen. Ask the owner about it.'); delete from market.sessions where user_id = i and expires < market.now_ms() + 29 * 86400000::bigint; return market.start_session(i);
   when 'event_claim' then -- Paid for turning up: being in the call, or writing in the chat, while the event is on.
     select e.* into ev from twax.events e join twax.channels h on h.id = e.channel where e.id = (b ->> 'event')::bigint and e.starts <= now() and e.starts + e.mins * interval '1 minute' > now() and twax.opens(me, h.access, h.owner); perform twax.need(ev.id is not null, 'That event is not on right now.');
     select * into c from twax.channels where id = ev.channel; perform twax.need(case when c.kind = 'call' then exists (select 1 from twax.calls where who = me.id and channel = c.id and seen > now() - interval '45 seconds') else exists (select 1 from twax.messages where author = me.id and channel = c.id and at >= ev.starts) end, case when c.kind = 'call' then 'Join the call first.' else 'Say something in the chat first.' end);
     perform pg_advisory_xact_lock(771, hashtext(me.id::text)); perform twax.need(not exists (select 1 from twax.attended where who = me.id and event = ev.id), 'You already got paid for this event.'); i := case when (select count(*) from twax.attended where who = me.id and at > now() - interval '20 hours') < 3 then (15000 * twax.bonus(me.role))::bigint else 0 end;
-    insert into twax.attended (who, event) values (me.id, ev.id); insert into twax.answers (event, who, going) values (ev.id, me.id, true) on conflict (event, who) do update set going = true; if i > 0 then perform twax.reward(me.id, i, 'Joined the event ' || ev.title); end if; perform twax.poke('twax:all', 'events'); return jsonb_build_object('got', i);
+    insert into twax.attended (who, event) values (me.id, ev.id); insert into twax.answers (event, who, going) values (ev.id, me.id, true) on conflict (event, who) do update set going = true; if i > 0 then i := twax.reward(me.id, i, 'Joined the event ' || ev.title); end if; perform twax.poke('twax:all', 'events'); return jsonb_build_object('got', i);
 
   -- Chat
   when 'messages' then
@@ -1464,5 +1470,15 @@ grant execute on function public.twax(text, jsonb) to authenticated;
 
 -- The market owner is always the Twaxitivity owner.
 update market.users m set is_admin = false where is_admin and not exists (select 1 from twax.users u where u.id = m.twax and u.role = 'owner'); update market.users m set is_admin = true from twax.users u where u.id = m.twax and u.role = 'owner' and not m.is_admin;
+
+-- Nobody has part of a point: what people had behind the decimal point waits in change until it makes a whole one. From here on the database refuses anything else.
+do $$ begin
+  perform market.lock();
+  insert into market.grants (user_id, amount, at) select id, -(cash % 100), market.now_ms() from market.users where cash % 100 <> 0;
+  update market.users set change = change + cash % 100, cash = cash - cash % 100 where cash % 100 <> 0;
+  update market.holdings set invested = invested / 100 * 100, fresh = least(fresh, invested) / 100 * 100 where invested % 100 <> 0 or fresh % 100 <> 0;
+  update market.transfers set owed = owed / 100 * 100 where owed % 100 <> 0;
+  alter table market.users drop constraint if exists whole_points; alter table market.users add constraint whole_points check (cash % 100 = 0);
+end $$;
 
 select value as "Your owner code (keep it private)" from twax.settings where key = 'owner_code';

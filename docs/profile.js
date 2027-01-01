@@ -2,7 +2,7 @@
 import { seeThrough } from './backdrop.js';
 import { whereIs } from './around.js';
 import { api, h, act, toast, form, face, icon, ROLES, BONUS, rank, plural, emailLine, failed, whereabouts } from './lib.js';
-export const money = (c) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: c % 100 ? 2 : 0 }).format((c || 0) / 100);
+export const money = (c) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(Math.trunc((c || 0) / 100)); // Whole points only
 const gone = (t) => { const m = Math.max(1, Math.ceil((new Date(t) - Date.now()) / 6e4)); return m < 60 ? plural(m, 'minute') : plural(Math.round(m / 60), 'hour'); };
 // 3rds: ready every 8 hours for 20 minutes. Claimed in time, the next one is double.
 export const thirdsReady = (app) => { const d = app.wallet?.thirds; return !!d && (d.ready || new Date(d.next) <= new Date()); };

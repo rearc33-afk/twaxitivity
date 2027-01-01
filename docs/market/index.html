@@ -66,7 +66,7 @@
       <form id="send-form" class="panel narrow">
         <label>To <input name="to" list="players" autocomplete="off" placeholder="Player name" required></label>
         <datalist id="players"></datalist>
-        <label>Amount ($) <input name="amount" inputmode="decimal" autocomplete="off" placeholder="25.00" required></label>
+        <label>Amount ($) <input name="amount" inputmode="numeric" autocomplete="off" placeholder="25" required></label>
         <label>Reason <textarea name="reason" rows="2" minlength="3" maxlength="300" required></textarea></label>
         <p class="dim small">The money arrives right away. The owner reads your reason, and if they disapprove, the money goes back.</p>
         <p class="error" role="alert"></p>
@@ -100,7 +100,7 @@
         <label>Name <input name="name" minlength="2" maxlength="40" required></label>
         <label>Ticker <input name="ticker" maxlength="5" pattern="[A-Za-z]{1,5}" title="1 to 5 letters" placeholder="ABCD" autocomplete="off" required></label>
         <label>Type <select name="kind"><option value="stock">Stock (5% / 4 hours)</option><option value="bond">Bond (5% / 3 hours)</option><option value="index">Index (no payouts)</option></select></label>
-        <label>Starting price ($) <input name="startPrice" inputmode="decimal" value="10.00" autocomplete="off" required></label>
+        <label>Starting price ($) <input name="startPrice" inputmode="numeric" value="10" autocomplete="off" required></label>
         <label><span>Founder <span class="dim">(optional)</span></span> <input name="founder" maxlength="40"></label>
         <label class="wide"><span>Description <span class="dim">(optional)</span></span> <textarea name="about" rows="2" maxlength="300"></textarea></label>
         <p class="error wide" role="alert"></p>
@@ -123,7 +123,7 @@
   <dl id="t-facts" class="facts"></dl>
   <div id="t-forms" class="two">
     <form id="buy">
-      <label>Spend ($) <input name="amount" inputmode="decimal" autocomplete="off" placeholder="100.00" required></label>
+      <label>Spend ($) <input name="amount" inputmode="numeric" autocomplete="off" placeholder="100" required></label>
       <p class="preview" aria-live="polite"></p>
       <p class="error" role="alert"></p>
       <button class="go">Buy</button>

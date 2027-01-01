@@ -4,7 +4,7 @@
 // shares are sold, then is scaled by how full the pot is. That way everyone
 // selling at once is owed exactly what is in the pot, never more.
 //
-// Money is whole cents. Shares are whole ten-thousandths ("units").
+// Money is counted in cents, and people only get whole points (100 cents). Shares are whole ten-thousandths ("units").
 
 export const UNIT = 10000;
 
@@ -41,8 +41,8 @@ export function unitsFor(c, cents) {
 /** Cents you get for selling `units`. */
 export function cashFor(c, units) {
   if (c.status !== 'open' || units <= 0 || c.supply <= 0) return 0;
-  if (units >= c.supply) return c.pot;
+  if (units >= c.supply) return Math.floor(c.pot / 100) * 100;
   const all = curve(c, c.supply / UNIT);
   const rest = curve(c, (c.supply - units) / UNIT);
-  return Math.floor((c.pot * (all - rest)) / all);
+  return Math.floor((c.pot * (all - rest)) / all / 100) * 100;
 }

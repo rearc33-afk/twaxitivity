@@ -18,15 +18,17 @@ function h(tag, props = {}, ...kids) {
 }
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
-const money = (c) => usd.format(c / 100);
+const whole = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+const money = (c) => whole.format(Math.trunc(c / 100)); // Everyone has whole points
+const priceOf = (c) => usd.format(c / 100); // Only share prices show cents
 const shares = (u) => (u / UNIT).toLocaleString('en-US', { maximumFractionDigits: 4 });
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const when = (t) => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
-/** "$1,234.50" -> 123450, or null if it isn't a money amount. */
+/** "$1,234" -> 123400, or null if it isn't a whole amount. */
 function toCents(s) {
-  const m = /^(\d{1,9})(?:\.(\d{1,2}))?$/.exec(s.replace(/[$,\s]/g, ''));
-  return m ? Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0')) : null;
+  const m = /^(\d{1,9})(?:\.0{0,2})?$/.exec(s.replace(/[$,\s]/g, ''));
+  return m ? Number(m[1]) * 100 : null;
 }
 function toUnits(s) {
   const m = /^(\d{0,10})(?:\.(\d{0,4}))?$/.exec(s.replace(/[,\s]/g, ''));
@@ -117,7 +119,7 @@ async function act(name, body, done) {
 }
 function centsFrom(s) {
   const c = toCents(s);
-  if (c === null) throw new Error('Type an amount like 25 or 25.50.');
+  if (c === null) throw new Error('Type a whole amount like 25, without decimals.');
   return c;
 }
 
@@ -168,7 +170,7 @@ function chart(c) {
   const s = steps(c.history, end, W, H);
   const cross = h('line', { class: 'cross', y1: 0, y2: H, 'vector-effect': 'non-scaling-stroke', visibility: 'hidden' });
   const tip = h('div', { class: 'tip', hidden: true });
-  const svg = h('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': `${c.ticker} price, now ${money(c.price)}` },
+  const svg = h('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': `${c.ticker} price, now ${priceOf(c.price)}` },
     [4, H / 2, H - 4].map((y) => h('line', { class: 'gridline', x1: 0, x2: W, y1: y, y2: y, 'vector-effect': 'non-scaling-stroke' })),
     h('path', { class: 'line', d: s.d }), cross);
   svg.addEventListener('pointermove', (e) => {
@@ -178,17 +180,17 @@ function chart(c) {
     const p = c.history.findLast((q) => q.at <= t) ?? c.history[0];
     cross.setAttribute('x1', part * W); cross.setAttribute('x2', part * W);
     cross.setAttribute('visibility', 'visible');
-    tip.textContent = `${money(p.price)}, ${when(t)}`;
+    tip.textContent = `${priceOf(p.price)}, ${when(t)}`;
     tip.hidden = false;
     tip.style.left = `${Math.min(box.width - tip.offsetWidth, Math.max(0, part * box.width + 10))}px`;
   });
   svg.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); tip.hidden = true; });
   return h('div', { class: 'chart' },
-    h('div', { class: 'ends' }, h('span', {}, s.hi === s.lo ? `Steady at ${money(s.hi)}` : `High ${money(s.hi)}, low ${money(s.lo)}`)),
+    h('div', { class: 'ends' }, h('span', {}, s.hi === s.lo ? `Steady at ${priceOf(s.hi)}` : `High ${priceOf(s.hi)}, low ${priceOf(s.lo)}`)),
     svg, tip,
     h('div', { class: 'ends' }, h('span', {}, when(s.t0)), h('span', {}, 'Now')),
     h('details', {}, h('summary', {}, 'Show prices as a table'),
-      table([['Time'], ['Price', true]], c.history.slice(-30).reverse().map((p) => [when(p.at), money(p.price)]))));
+      table([['Time'], ['Price', true]], c.history.slice(-30).reverse().map((p) => [when(p.at), priceOf(p.price)]))));
 }
 
 // ---- drawing each page ----
@@ -230,7 +232,7 @@ function render() {
       icon(c.kind),
       h('div', {}, h('span', { class: 'name' }, `${c.ticker} · ${c.name}`), h('span', { class: 'dim' }, `${KINDS[c.kind].label}. `, countdown(c))),
       spark(c),
-      h('div', { class: 'price' }, money(c.price), change(c)),
+      h('div', { class: 'price' }, priceOf(c.price), change(c)),
       h('button', { onclick: () => openTrade(c.id), 'aria-label': `Open ${c.ticker}` }, 'Open')))
     : none(me.isAdmin ? 'Nothing on the market yet. Add the first company under "Run market".' : 'Nothing on the market yet. Got an idea for a company? Pitch it to the owner in Chat.'));
 
@@ -276,7 +278,7 @@ function renderAdmin() {
 
   draw('#admin-companies', state.companies.map(({ history, ...c }) => c), () => state.companies.length
     ? table([['Company'], ['Type'], ['Price', true], ['Cash in company', true], ['']], state.companies.map((c) => [
-      `${c.ticker} · ${c.name}`, KINDS[c.kind].label, c.status === 'broke' ? 'Broke' : money(c.price), money(c.pot),
+      `${c.ticker} · ${c.name}`, KINDS[c.kind].label, c.status === 'broke' ? 'Broke' : priceOf(c.price), money(c.pot),
       h('div', { class: 'row' }, h('button', { onclick: () => openEdit(c) }, 'Edit'),
         h('button', { onclick: async () => {
           if (await ask(`Close ${c.name}? It leaves the market, and its ${money(c.pot)} is split between its shareholders. You can't undo this.`, 'Close company')) act('admin/close', { id: c.id }, `${c.ticker} closed.`);
@@ -317,7 +319,7 @@ function renderTrade() {
   $('#t-about').textContent = [c.about, c.founder && `Founded by ${c.founder}.`].filter(Boolean).join(' ');
   draw('#t-chart', [c.id, c.history], () => chart(c));
   draw('#t-facts', [c.id, c.price, c.pot, c.next_payout, c.status, mine], () => [
-    ['Price', money(c.price)], ['Type', KINDS[c.kind].label], ['Cash in company', money(c.pot)], ['Payouts', countdown(c)],
+    ['Price', priceOf(c.price)], ['Type', KINDS[c.kind].label], ['Cash in company', money(c.pot)], ['Payouts', countdown(c)],
     ['You own', mine ? `${shares(mine.units)} shares` : 'Nothing yet'],
     mine && ['You invested', money(mine.invested)],
     mine && ['If you sold now', money(mine.worth)],
