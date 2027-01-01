@@ -604,7 +604,7 @@ insert into twax.settings values ('owner_code', upper(substr(replace(gen_random_
 update twax.settings set value = '' where key = 'email_domain'; -- Any email can sign up. People confirm it with a code.
 update twax.settings set value = '' where key = 'resend_key' and value like 'xkeysib-%'; -- Only Resend keys are used.
 delete from twax.settings where key = 'ai_daily';
-insert into twax.settings values ('setup_version', '27') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
+insert into twax.settings values ('setup_version', '28') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
 
 create table if not exists twax.users (
   id uuid primary key references auth.users on delete cascade,
@@ -736,6 +736,8 @@ insert into twax.games (title, about, url, image, published, pays) values
   ('Beam Lab', 'Turn mirrors until every crystal glows. 90 laser puzzles with splitters, colors, filters and portals, plus a new puzzle every day. Pays 2 to 10 points a level and 11 to 20 for the daily puzzle.', 'https://rearc33-afk.github.io/twaxitivity/play/beam.html', 'img/beam.jpg', true, true),
   ('Goal Rush', '3D football with no rules. Three minutes, first to five, four arenas. Fill your fire shot and knock everyone over. Play with friends, and bots fill in. Pays 3 points a goal, 12 for winning and 4 for playing.', 'https://rearc33-afk.github.io/twaxitivity/play/goal.html', 'img/goal.jpg', true, true),
   ('Afermitive', 'Work at a law firm. Defend clients in court, take liars to trial as a prosecutor, or check house sales as a real estate lawyer. Read the papers, find the two lines that can''t both be true, shout objection, and rise from Intern to Name Partner. With a 15 day story, and an office to fill with nice things. Pays 5 points a file, 15 a won trial, 20 a promotion and 60 for the story.', 'https://rearc33-afk.github.io/twaxitivity/play/afermitive.html', 'img/afermitive.jpg', true, true),
+  ('Farmers Market', 'Your own garden in a market town. Buy seeds before they sell out, plant them anywhere on your soil, and sell what you harvest. Plants keep growing while you are away. Rain, frost, lightning and moonlight change your fruits, and pets help out. Visit your neighbors and give them fruit. Pays 3 points for every new kind of plant, 5 for a hatched egg, and 10 to 55 when your sales pass a goal.', 'https://rearc33-afk.github.io/twaxitivity/play/market.html', 'img/market.jpg', true, true),
+  ('Stickman Battlegrounds', 'Stickmen fight in a paper city that breaks. Six fighters with four moves each: chain your combo, dodge, block, and fill your ultimate to unlock four huge moves. Everyone online is in the same open arena with four NPCs, and you can ask any person or NPC for a 1v1. Pays 1 point for knocking out an NPC, 5 for a real player and 10 for every five in a row.', 'https://rearc33-afk.github.io/twaxitivity/play/stick.html', 'img/stick.jpg', true, true),
   ('Ski Resort Tycoon', 'Build your own ski resort by placing everything yourself: over 45 buildings, lifts and decorations, and ski runs you draw down the mountain. Balance power, tickets, food, beds and fun so more guests come. Then ride up and ski down with jumps and tricks. Other players build right next to you. Pays 3 points a ski run and 10 to 75 for guest goals.', 'https://rearc33-afk.github.io/twaxitivity/play/ski.html', 'img/ski.jpg', true, true)
   on conflict do nothing;
 
@@ -917,6 +919,23 @@ create table if not exists twax.beats (who uuid primary key references twax.user
 alter table twax.passes add column if not exists stack boolean not null default false; -- Can be bought again and again, up to 10 times.
 alter table twax.pass_sales add column if not exists times int not null default 1;
 create index if not exists playtime_game on twax.playtime (game);
+-- The same, day by day, for choosing which games to show. Starts with what was counted before.
+create table if not exists twax.gamedays (game uuid not null references twax.games on delete cascade, who uuid not null references twax.users on delete cascade, day date not null default current_date, secs int not null default 0, primary key (game, who, day));
+create index if not exists gamedays_day on twax.gamedays (day); revoke all on twax.gamedays from public, anon, authenticated; delete from twax.gamedays where day < current_date - 60;
+insert into twax.gamedays (game, who, day, secs) select game, who, day, least(secs, 14400) from twax.playtime where secs > 0 on conflict do nothing;
+-- What docs/rank.js needs about every game: the last 7 days, and how much people who like the same games as you play it.
+create or replace function twax.ranks(viewer uuid) returns jsonb language sql stable set search_path = '' as $$
+  with d as (select game, who, coalesce(sum(secs) filter (where day > current_date - 7), 0) w, count(*) filter (where day > current_date - 7 and secs >= 60) days, coalesce(sum(secs) filter (where day <= current_date - 7), 0) pw from twax.gamedays where day > current_date - 14 group by 1, 2),
+  a as (select game, sum(w) w, count(*) filter (where w > 0) p, sum(days) d, sum(pw) pw from d group by 1),
+  c as (select game, sum(n) filter (where n > 1) co from (select game, day, count(*) n from twax.gamedays where day > current_date - 7 and secs >= 60 group by 1, 2) x group by 1),
+  q as (select p.game, count(*) o, count(*) filter (where t.secs >= 300) q from twax.plays p left join twax.playtime t on t.who = p.who and t.game = p.game group by 1),
+  m as (select p.game, sum(s.price) sp from twax.pass_sales s join twax.passes p on p.id = s.pass where s.at > now() - interval '7 days' group by 1),
+  mine as (select game, ln(1 + secs / 60.0) x from twax.playtime where who = viewer and secs >= 120),
+  near as (select t.who, sum(i.x * ln(1 + t.secs / 60.0)) s from twax.playtime t join mine i on i.game = t.game where t.who <> viewer and t.secs >= 120 group by 1 order by 2 desc limit 40),
+  sim as (select t.game, sum(n.s * ln(1 + t.secs / 60.0)) s from twax.playtime t join near n on n.who = t.who group by 1)
+  select coalesce(jsonb_object_agg(g.id, jsonb_build_object('w', coalesce(a.w, 0), 'p', coalesce(a.p, 0), 'd', coalesce(a.d, 0), 'pw', coalesce(a.pw, 0), 'o', coalesce(q.o, 0), 'q', coalesce(q.q, 0), 'co', coalesce(c.co, 0), 'sp', coalesce(m.sp, 0), 's', round(coalesce(sim.s, 0)))), '{}')
+  from twax.games g left join a on a.game = g.id left join c on c.game = g.id left join q on q.game = g.id left join m on m.game = g.id left join sim on sim.game = g.id where not g.removed and g.published and (a.game is not null or q.game is not null or sim.game is not null) $$;
+revoke all on function twax.ranks(uuid) from public, anon, authenticated;
 revoke all on twax.passes, twax.pass_sales, twax.playtime, twax.beats from public, anon, authenticated;
 -- Who earns from a game: whoever made it. The owner earns from games they added by link, and from Car Slingers, Block Duel, Cloud Machine and Heros Legacy, but not from Twaxitivity's other games.
 create or replace function twax.maker(g twax.games) returns uuid language sql stable set search_path = '' as $$ select coalesce(g.author, case when not g.pays or g.url ~ '^https://rearc33-afk\.github\.io/twaxitivity/play/(cars|duel|cloud|legacy)\.html$' then (select id from twax.users where role = 'owner' limit 1) end) $$;
@@ -949,7 +968,7 @@ create or replace function twax.state(me twax.users) returns jsonb language sql 
     'gone', (select coalesce(jsonb_agg(url), '[]') from twax.games where removed and author is null and url is not null),
     -- Games people spend the most time in come first. Your own time in your own game doesn't count.
     'games', (select coalesce(jsonb_agg(twax.game_json(g) || jsonb_build_object('mins', s.secs / 60) order by s.secs desc, g.at), '[]') from twax.games g cross join lateral (select coalesce(sum(p.secs), 0)::bigint as secs from twax.playtime p where p.game = g.id and p.who is distinct from twax.maker(g)) s where not g.removed and (g.published or g.author = me.id)),
-    'played', (select coalesce(jsonb_agg(p.game order by p.last desc), '[]') from twax.plays p where p.who = me.id),
+    'played', (select coalesce(jsonb_agg(p.game order by p.last desc), '[]') from twax.plays p where p.who = me.id), 'rank', twax.ranks(me.id),
     'calls', (select coalesce(jsonb_agg(jsonb_build_object('who', who, 'channel', channel)), '[]') from twax.calls k where seen > now() - interval '45 seconds' and (select twax.opens(me, h.access, h.owner) from twax.channels h where h.id = k.channel)),
     'dms', (select coalesce(jsonb_agg(jsonb_build_object('who', o.other, 'last', o.last, 'text', (select case when deleted then '' else left(body, 120) end from twax.dms where id = o.last), 'unread', o.last > coalesce((select d.last from twax.dm_read d where d.who = me.id and d.other = o.other), 0) and (select author from twax.dms where id = o.last) <> me.id) order by o.last desc), '[]') from (select case when lo = me.id then hi else lo end as other, max(id) as last from twax.dms where me.id in (lo, hi) group by 1) o join twax.users u on u.id = o.other and not u.banned),
     'blocked', (select coalesce(jsonb_agg(blocked), '[]') from twax.blocks where who = me.id),
@@ -1401,10 +1420,11 @@ declare lvl int := twax.rank(me.role); t twax.users; g twax.games; c twax.channe
     return jsonb_build_object('html', coalesce(g.html, g.code), 'save', (select jsonb_build_object('data', data, 'at', at) from twax.saves where who = me.id and game = g.id), 'passes', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'about', p.about, 'icon', p.icon, 'price', p.price, 'owned', twax.maker(g) = me.id or exists (select 1 from twax.pass_sales s where s.pass = p.id and s.who = me.id), 'stack', p.stack, 'times', coalesce((select s.times from twax.pass_sales s where s.pass = p.id and s.who = me.id), 0) + case when twax.maker(g) = me.id then 1 else 0 end, 'more', p.stack and coalesce((select s.times from twax.pass_sales s where s.pass = p.id and s.who = me.id), 0) + case when twax.maker(g) = me.id then 1 else 0 end < 10) order by p.pos, p.id), '[]') from twax.passes p where p.game = g.id and p.live));
   when 'play_beat' then -- Sent every minute while a game is open. Every 5 minutes pay its creator 20 points. At most 4 hours a day for each player and game.
     perform pg_advisory_xact_lock(772, hashtext(me.id::text)); select last into at_time from twax.beats where who = me.id and game = g.id; insert into twax.beats (who, game) values (me.id, g.id) on conflict (who) do update set game = excluded.game, last = now();
-    if at_time > now() - interval '150 seconds' and twax.maker(g) is distinct from me.id and twax.maker(g) is not null then
+    if at_time > now() - interval '150 seconds' and twax.maker(g) is distinct from me.id then
       insert into twax.playtime (who, game) values (me.id, g.id) on conflict (who, game) do update set day = current_date, today = case when twax.playtime.day = current_date then twax.playtime.today else 0 end returning secs, today into was, day0;
       i := greatest(0, least(90, floor(extract(epoch from now() - at_time))::bigint, 14400 - day0)); update twax.playtime set secs = was + i, today = day0 + i where who = me.id and game = g.id;
-      if (was + i) / 300 > was / 300 then perform twax.reward(twax.maker(g), 2000, 'People playing ' || g.title); end if;
+      insert into twax.gamedays (game, who, secs) values (g.id, me.id, i) on conflict (game, who, day) do update set secs = least(14400, twax.gamedays.secs + excluded.secs);
+      if twax.maker(g) is not null and (was + i) / 300 > was / 300 then perform twax.reward(twax.maker(g), 2000, 'People playing ' || g.title); end if;
     end if;
   when 'passes' then
     ok := twax.maker(g) = me.id; return jsonb_build_object('mine', coalesce(ok, false), 'list', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'about', p.about, 'icon', p.icon, 'price', p.price, 'owned', exists (select 1 from twax.pass_sales s where s.pass = p.id and s.who = me.id), 'stack', p.stack, 'times', coalesce((select s.times from twax.pass_sales s where s.pass = p.id and s.who = me.id), 0) + case when twax.maker(g) = me.id then 1 else 0 end, 'more', p.stack and coalesce((select s.times from twax.pass_sales s where s.pass = p.id and s.who = me.id), 0) + case when twax.maker(g) = me.id then 1 else 0 end < 10, 'sold', case when ok then (select coalesce(sum(s.times), 0) from twax.pass_sales s where s.pass = p.id) end) order by p.pos, p.id), '[]') from twax.passes p where p.game = g.id and p.live))
