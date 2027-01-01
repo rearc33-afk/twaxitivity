@@ -338,6 +338,8 @@
             cursor: pointer;
         }
 
+        @media (pointer: coarse) { .mini-btn { min-width: 34px; min-height: 34px; } }
+
         .mini-btn:hover {
             background: #F1F5F9;
         }
@@ -386,12 +388,12 @@
             z-index: 60;
             background: linear-gradient(180deg, #CFE4F7 0%, #E2F0FC 60%, #F0F7FF 100%);
             display: flex;
-            align-items: center;
-            justify-content: center;
+            overflow-y: auto;
             padding: 18px;
         }
 
         .main-menu-card {
+            margin: auto; /* Centered, and it scrolls on a phone held sideways */
             background: rgba(255, 255, 255, 0.96);
             border: 3px solid #93C5FD;
             border-radius: 30px;

@@ -14,11 +14,7 @@ export function scores(games, rank = {}, now = Date.now()) {
   return new Map(R.map((x) => [x.g.id, x]));
 }
 const g0 = (g) => g.at || 0;
-// games: published ones. played: ids you played, latest first. now1: how many people are in a game right now
-export function rows(games, rank, played, now1, now = Date.now()) {
-  const X = scores(games, rank, now), of = (g) => X.get(g.id), by = (f) => (a, b) => f(b) - f(a) || new Date(g0(a)) - new Date(g0(b)), recent = played.slice(0, 6), all = [...games].sort(by((g) => of(g).score));
-  // For you: the best for you first. What you just played is in "Continue", so it waits a bit. Every fifth place goes to a game that few people know yet, so new games get a chance.
-  const rest = all.filter((g) => !recent.includes(g.id)), fresh = rest.filter((g) => of(g).r.p < 3 || of(g).age < 14).sort(by((g) => (of(g).age < 14 ? 1 : 0) + of(g).good)), you = []; for (const g of rest) { if (you.length % 5 === 4) { const n = fresh.find((q) => !you.includes(q)); if (n) you.push(n); } if (!you.includes(g)) you.push(g); }
-  const hot = games.filter((g) => of(g).r.p > 0).sort(by((g) => { const r = of(g).r; return (r.w + 600) / (r.pw + 600) * Math.log1p(r.p); })).filter((g) => of(g).r.w > of(g).r.pw * 1.1), young = games.filter((g) => of(g).age < 30).sort(by((g) => of(g).good + Math.min(1, of(g).r.p / 5) * .2)), live = games.filter((g) => now1(g.id) > 0).sort(by((g) => now1(g.id)));
-  return { continue: recent.map((id) => games.find((g) => g.id === id)).filter(Boolean), you, live, hot, young, all };
+// Every game, the best for you first. Until the database counts, the list stays as it came.
+export function order(games, rank, now = Date.now()) {
+  if (!rank) return [...games]; const X = scores(games, rank, now); return [...games].sort((a, b) => X.get(b.id).score - X.get(a.id).score || new Date(g0(a)) - new Date(g0(b)));
 }

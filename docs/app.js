@@ -11,7 +11,7 @@ import { passList } from './passes.js';
 import { thumbField } from './thumb.js';
 import { staffPage } from './staff.js';
 import { withNew } from './games.js';
-import { rows } from './rank.js';
+import { order } from './rank.js';
 import { around, heardPrivately, typing, stopTyping, typingLine, myPage, whereIs, showsPage, setShowsPage } from './around.js';
 import { shopPage } from './shop.js';
 import { fresh } from './fresh.js';
@@ -106,13 +106,14 @@ function drawCounts() { for (const e of document.querySelectorAll('[data-count]'
 const chessCard = () => { const n = [...app.online.values()].filter((o) => o.page === 'chess').length, o = [...app.people.values()].find((p) => p.role === 'owner'); return h('a', { class: 'gcard', href: '#/chess' }, app.thumb({ color: '#5b4636', icon: '♞', image: 'img/chess.jpg' }), h('b', {}, 'Chess'), h('span', { class: 'gby' }, 'By ' + (o?.name || 'Twaxitivity')), h('span', { class: 'dim' }, n ? `${n} playing now` : 'Elo, ranks, tournaments')); };
 const casinoCard = () => { const n = [...app.online.values()].filter((o) => o.page === 'casino').length; return h('a', { class: 'gcard', href: '#/casino' }, app.thumb({ color: '#5a1f2e', icon: '🎰', image: 'img/casino.jpg' }), h('b', {}, 'Casino'), h('span', { class: 'gby' }, 'By Twaxitivity'), h('span', { class: 'dim' }, n ? `${n} playing now` : app.casino === false ? 'Closed' : 'Bet your points')); };
 // The advertised games are 1.2 times as wide as the others, however many fit beside each other.
-const wide = new ResizeObserver(([e]) => { const c = e.target.firstElementChild, r = e.target.previousElementSibling; if (c && r?.classList.contains('adrow')) r.style.setProperty('--w', c.getBoundingClientRect().width * 1.2 + 'px'); }), gamesGrid = (...l) => { const g = h('div', { class: 'grid' }, ...l); wide.disconnect(); wide.observe(g); return g; };
+const wide = new ResizeObserver(([e]) => { const c = e.target.firstElementChild, r = e.target.closest('.page')?.querySelector('.adrow'); if (c && r) r.style.setProperty('--w', c.getBoundingClientRect().width * 1.2 + 'px'); }), gamesGrid = (...l) => { const g = h('div', { class: 'grid' }, ...l); wide.disconnect(); wide.observe(g); return g; };
 function gamesPage() {
   const pub = app.games.filter((g) => g.published), q = app.q.trim().toLowerCase(); if (q) { const che = 'chess elo tournament board game'.includes(q), cas = 'casino slots poker blackjack roulette lottery wheel of fortune plinko dice bet'.includes(q), hit = pub.filter((g) => `${g.title} ${g.about} ${by(g)}`.toLowerCase().includes(q)).sort((a, b) => b.title.toLowerCase().includes(q) - a.title.toLowerCase().includes(q)); return h('div', { class: 'page' }, h('h1', {}, hit.length || cas || che ? `Results for "${app.q.trim()}"` : `No games match "${app.q.trim()}"`), hit.length || cas || che ? h('div', { class: 'grid' }, che && chessCard(), cas && casinoCard(), hit.map(card)) : h('p', {}, 'Try another word, or ', h('a', { href: '#/create' }, 'make it yourself'), '.')); }
   const ads = app.ads.map((a) => pub.find((g) => g.id === a.game)).filter(Boolean); // Paid for in the shop: these come first.
   // Older databases don't count all of this yet. Then the games keep the order they came in.
-  const r = rows(pub, app.rank || {}, app.played, count), full = app.rank ? r.all : pub, line = (t, l, least = 1) => l.length >= least && h('section', {}, h('h2', {}, t), h('div', { class: 'gline', tabindex: 0, role: 'group', 'aria-label': t }, l.slice(0, 12).map(card))), adrow = ads.length > 0 && h('div', { class: 'adrow' }, ads.map((g) => { const c = card(g); c.classList.add('ad'); c.querySelector('.thumb').append(h('i', { class: 'adtag' }, 'Ad')); return c; }));
-  return h('div', { class: 'page' }, line('Continue', r.continue), h('section', {}, h('h2', {}, 'Recommended for you'), adrow, gamesGrid((app.rank ? r.you : full).slice(0, 12).map(card))), line('Top playing now', r.live), app.rank && line('Top trending', r.hot, 2), line('Up-and-coming', r.young, 2), h('section', {}, h('h2', {}, 'All games'), h('div', { class: 'grid' }, chessCard(), casinoCard(), full.map(card), h('a', { class: 'gcard new', href: '#/create' }, h('span', { class: 'thumb' }, icon('plus')), h('b', {}, 'Make a game'), h('span', { class: 'dim' }, 'Tell an AI what you want')))));
+  const adline = ads.length > 0 && h('section', {}, h('h2', {}, 'Ads'), h('div', { class: 'adrow', tabindex: 0, role: 'group', 'aria-label': 'Ads' }, ads.map((g) => { const c = card(g); c.classList.add('ad'); c.querySelector('.thumb').append(h('i', { class: 'adtag' }, 'Ad')); return c; })));
+  // Two parts: ads, then every game (the advertised ones too) with the best first.
+  return h('div', { class: 'page' }, adline, h('section', {}, h('h2', {}, 'Games'), gamesGrid(order(pub, app.rank).map(card), chessCard(), casinoCard(), h('a', { class: 'gcard new', href: '#/create' }, h('span', { class: 'thumb' }, icon('plus')), h('b', {}, 'Make a game'), h('span', { class: 'dim' }, 'Tell an AI what you want')))));
 }
 // Whoever made a game can update it. The owner can also update every game that was added by link.
 const mine1 = (g) => !g.local && (g.author === app.me.id || (!!g.url && app.me.role === 'owner'));
