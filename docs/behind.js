@@ -2,7 +2,7 @@
 import { h, toast } from './lib.js';
 import { SUPABASE_URL } from './config.js';
 import { missing } from './games.js';
-const KEY = 'twax.behind', NEED = 21; // The same number as setup_version in setup.sql.
+const KEY = 'twax.behind', NEED = 22; // The same number as setup_version in setup.sql.
 const SQL = 'https://raw.githubusercontent.com/rearc33-afk/twaxitivity/main/supabase/setup.sql', project = /^https:\/\/([a-z0-9]+)\.supabase\.co/.exec(SUPABASE_URL)?.[1] || '_';
 let got = null; // Fetched ahead, so the copy button works at the first click.
 const fetchSql = () => (got ||= fetch(SQL, { cache: 'no-cache' }).then((r) => (r.ok ? r.text() : null)).catch(() => null).then((t) => { if (!t) got = null; return t; }));
