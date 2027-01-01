@@ -19,7 +19,8 @@ const NEW = [ // file in play/, name, what it is about
   ['metro', 'Metro Mind', 'A city grows and everyone wants to go somewhere. Draw subway lines, add trains and tunnels, and keep the stations from getting too full. Four cities and a new City of the Day.'],
   ['acres', 'Sunny Acres', 'Your own little farm. Grow 14 crops through four seasons, raise animals, cook, fill orders, win the fair and save up to light the old lighthouse again.'],
   ['beam', 'Beam Lab', 'Turn mirrors until every crystal glows. 90 laser puzzles with splitters, colors, filters and portals, plus a new puzzle every day.'],
-  ['goal', 'Goal Rush', '3D football with no rules. Three minutes, first to five, four arenas. Fill your fire shot and knock everyone over. Play with friends, and bots fill in.']];
+  ['goal', 'Goal Rush', '3D football with no rules. Three minutes, first to five, four arenas. Fill your fire shot and knock everyone over. Play with friends, and bots fill in.'],
+  ['ski', 'Ski Resort Tycoon', 'Build your own ski resort by placing everything yourself: over 45 buildings, lifts and decorations, and ski runs you draw down the mountain. Balance power, tickets, food, beds and fun so more guests come. Then ride up and ski down with jumps and tricks. Other players build right next to you.']];
 const SITE = 'https://rearc33-afk.github.io/twaxitivity/play/', has = (l, k) => l.some((g) => (g.url || '').endsWith(`/play/${k}.html`));
 // Gamepasses of games the database doesn't know yet. Nobody can buy them until it does, but the owner already has them.
 const all = (l) => l.map(([name, about, icon, price, stack]) => ({ name, about, icon, price, stack: !!stack, owned: true, times: 1 }));

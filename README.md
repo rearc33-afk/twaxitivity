@@ -13,9 +13,11 @@ Twaxitivity has its own Supabase project, set in `docs/config.js`. To use anothe
 
 ## Games that come with it
 
-`docs/play` has Car Slingers, Skyline Obby, Block Duel, Sky Strike, Corner Store, Drip Kart, Drip Defense, Paint Panic, Bomb Tag, Disaster Island, Drip Golf, Deep Catch, Space Suspects, Snowfall Post, Twaxillion, Heros Legacy, Swarm Night, Deep Drill, Castle Line, Burger Rush, Beat Drop, Ink & Steel, Metro Mind, Sunny Acres, Beam Lab, Goal Rush and Cloud Machine. The flat ones share `flat.js`, the 3D ones `engine.js`; `own()` in `docs/player.js` puts them into the page.
+`docs/play` has Car Slingers, Skyline Obby, Block Duel, Sky Strike, Corner Store, Drip Kart, Drip Defense, Paint Panic, Bomb Tag, Disaster Island, Drip Golf, Deep Catch, Space Suspects, Snowfall Post, Twaxillion, Heros Legacy, Swarm Night, Deep Drill, Castle Line, Burger Rush, Beat Drop, Ink & Steel, Metro Mind, Sunny Acres, Beam Lab, Goal Rush, Ski Resort Tycoon and Cloud Machine. The flat ones share `flat.js`, the 3D ones `engine.js`; `own()` in `docs/player.js` puts them into the page.
 
 **Vidz** (`docs/vidz.js`, `record.js`, `edit.js`, `live.js`) lets people record their screen, post it and stream. Recordings are kept in a private Supabase Storage bucket that `setup.sql` makes, for members only: up to 5 minutes and 45 MB each, 8 per person, 900 MB in all. Streams go straight between browsers and are never stored. Staff can delete videos and stop streams, and the owner can turn Vidz off. Streams have a chat, and viewers can donate points to the streamer (accounts older than one day). Viewers on networks that block direct video get smaller video through Supabase (`docs/relay.js`).
+
+**AFK** (`docs/afk.js`): after 3 minutes without touching anything the page goes dark and others see AFK next to your name. Calls and playing videos don't count as away.
 
 **Ads** (`docs/ads.js`): in the shop, people can buy an ad for a game they made. It goes in the first row of Games and in the sliding banner inside the chats, and keeps its normal place too. The other games are sorted by how long people played them (`twax.playtime`), without the creator's own time. The owner sets the price and the number of hours in the shop, and staff can stop an ad in the shop.
 
