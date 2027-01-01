@@ -1,4 +1,4 @@
-// Gamepasses: things players buy once in someone's game. The database moves the points: 80% to the creator, 10% shared by the admins and up, and 10% is gone.
+// Gamepasses: things players buy once in someone's game. The database moves the points: 80% to the creator, 10% shared by the admins and up, and 10% is gone. In Twaxitivity's own games without a creator, 90% is gone and the staff share 10%.
 import { api, h, act, toast, box, shut, icon } from './lib.js';
 import { pts } from './shop.js';
 import { PASSES } from './games.js';
