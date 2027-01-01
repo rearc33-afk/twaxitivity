@@ -8,7 +8,8 @@ const NEW = [ // file in play/, name, what it is about
   ['fish', 'Deep Catch', 'A fishing game with 25 kinds of fish in five places. Sell your catch, buy better gear and work your way down to The Deep.'],
   ['suspects', 'Space Suspects', 'Someone on this space station is an impostor. Make a lobby, share the code with 4 to 10 friends, do your tasks, call meetings and vote out whoever did it. Real players only.'],
   ['post', 'Snowfall Post', 'You are a cat with a mail van. Drive through a snowy little valley and carry packages to your neighbors before the northern lights come out. No rush, just warm windows, a soft radio and slippery roads.'],
-  ['twaxillion', 'Twaxillion', 'Seven questions, 25 seconds each. Any right answer counts, but the rarer it is, the deeper you dive. A new dive every day, practice whenever you want, and lobbies with codes for up to 16 friends.']];
+  ['twaxillion', 'Twaxillion', 'Seven questions, 25 seconds each. Any right answer counts, but the rarer it is, the deeper you dive. A new dive every day, practice whenever you want, and lobbies with codes for up to 16 friends.'],
+  ['legacy', 'Heros Legacy', 'A quiet island with big sunsets. Take quests, fight monsters in turns, clear six dungeons and work your way from a rusty sword to muskets. Or ride out, sit down and watch the sky. Around 4 hours, or 20 minutes if you are really good.']];
 const SITE = 'https://rearc33-afk.github.io/twaxitivity/play/', has = (l, k) => l.some((g) => (g.url || '').endsWith(`/play/${k}.html`));
 export const missing = (app) => app.games.filter((g) => g.local);
 // gone: links of site games the owner took down, so they don't come back.
