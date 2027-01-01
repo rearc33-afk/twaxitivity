@@ -604,7 +604,7 @@ insert into twax.settings values ('owner_code', upper(substr(replace(gen_random_
 update twax.settings set value = '' where key = 'email_domain'; -- Any email can sign up. People confirm it with a code.
 update twax.settings set value = '' where key = 'resend_key' and value like 'xkeysib-%'; -- Only Resend keys are used.
 delete from twax.settings where key = 'ai_daily';
-insert into twax.settings values ('setup_version', '24') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
+insert into twax.settings values ('setup_version', '25') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
 
 create table if not exists twax.users (
   id uuid primary key references auth.users on delete cascade,
@@ -912,6 +912,7 @@ create table if not exists twax.playtime (who uuid not null references twax.user
 create table if not exists twax.beats (who uuid primary key references twax.users on delete cascade, game uuid not null references twax.games on delete cascade, last timestamptz not null default now());
 alter table twax.passes add column if not exists stack boolean not null default false; -- Can be bought again and again, up to 10 times.
 alter table twax.pass_sales add column if not exists times int not null default 1;
+create index if not exists playtime_game on twax.playtime (game);
 revoke all on twax.passes, twax.pass_sales, twax.playtime, twax.beats from public, anon, authenticated;
 -- Who earns from a game: whoever made it. The owner earns from games they added by link, and from Car Slingers, Block Duel, Cloud Machine and Heros Legacy, but not from Twaxitivity's other games.
 create or replace function twax.maker(g twax.games) returns uuid language sql stable set search_path = '' as $$ select coalesce(g.author, case when not g.pays or g.url ~ '^https://rearc33-afk\.github\.io/twaxitivity/play/(cars|duel|cloud|legacy)\.html$' then (select id from twax.users where role = 'owner' limit 1) end) $$;
@@ -942,7 +943,8 @@ create or replace function twax.state(me twax.users) returns jsonb language sql 
     'channels', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'kind', kind, 'about', about, 'access', access, 'owner', owner, 'staff', access > 0, 'last', (select max(m.id) from twax.messages m where m.channel = c.id)) order by pos, id), '[]') from twax.channels c where twax.opens(me, access, owner)),
     'people', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'color', color, 'emoji', emoji, 'pic', pic, 'role', role) || case when twax.rank(me.role) >= 1 then jsonb_build_object('approved', approved, 'muted', muted_until > now()) else '{}' end), '[]') from (select * from twax.users where not banned order by twax.rank(role) desc, lower(name) limit 2000) u),
     'gone', (select coalesce(jsonb_agg(url), '[]') from twax.games where removed and author is null and url is not null),
-    'games', (select coalesce(jsonb_agg(twax.game_json(g) order by g.plays desc, g.at), '[]') from twax.games g where not g.removed and (g.published or g.author = me.id)),
+    -- Games people spend the most time in come first. Your own time in your own game doesn't count.
+    'games', (select coalesce(jsonb_agg(twax.game_json(g) || jsonb_build_object('mins', s.secs / 60) order by s.secs desc, g.at), '[]') from twax.games g cross join lateral (select coalesce(sum(p.secs), 0)::bigint as secs from twax.playtime p where p.game = g.id and p.who is distinct from twax.maker(g)) s where not g.removed and (g.published or g.author = me.id)),
     'played', (select coalesce(jsonb_agg(p.game order by p.last desc), '[]') from twax.plays p where p.who = me.id),
     'calls', (select coalesce(jsonb_agg(jsonb_build_object('who', who, 'channel', channel)), '[]') from twax.calls k where seen > now() - interval '45 seconds' and (select twax.opens(me, h.access, h.owner) from twax.channels h where h.id = k.channel)),
     'dms', (select coalesce(jsonb_agg(jsonb_build_object('who', o.other, 'last', o.last, 'text', (select case when deleted then '' else left(body, 120) end from twax.dms where id = o.last), 'unread', o.last > coalesce((select d.last from twax.dm_read d where d.who = me.id and d.other = o.other), 0) and (select author from twax.dms where id = o.last) <> me.id) order by o.last desc), '[]') from (select case when lo = me.id then hi else lo end as other, max(id) as last from twax.dms where me.id in (lo, hi) group by 1) o join twax.users u on u.id = o.other and not u.banned),

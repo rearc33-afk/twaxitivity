@@ -17,7 +17,7 @@ Twaxitivity has its own Supabase project, set in `docs/config.js`. To use anothe
 
 **Vidz** (`docs/vidz.js`, `record.js`, `edit.js`, `live.js`) lets people record their screen, post it and stream. Recordings are kept in a private Supabase Storage bucket that `setup.sql` makes, for members only: up to 5 minutes and 45 MB each, 8 per person, 900 MB in all. Streams go straight between browsers and are never stored. Staff can delete videos and stop streams, and the owner can turn Vidz off. Streams have a chat, and viewers can donate points to the streamer (accounts older than one day). Viewers on networks that block direct video get smaller video through Supabase (`docs/relay.js`).
 
-**Ads** (`docs/ads.js`): in the shop, people can buy an ad for a game they made. It goes in the first row of Games and in the sliding banner inside the chats. The owner sets the price and the number of hours in the shop, and staff can stop an ad in the shop.
+**Ads** (`docs/ads.js`): in the shop, people can buy an ad for a game they made. It goes in the first row of Games and in the sliding banner inside the chats, and keeps its normal place too. The other games are sorted by how long people played them (`twax.playtime`), without the creator's own time. The owner sets the price and the number of hours in the shop, and staff can stop an ad in the shop.
 
 **Gamepasses** (`docs/passes.js`): creators sell them inside their games. `pass_buy` in `setup.sql` gives 80% to the creator, shares 10% between the admins and up, and the last 10% is gone. Deep Drill, Castle Line and Burger Rush have no creator, so there 90% is gone. `play_beat` counts how long people play and pays the creator 20 points for every 5 minutes.
 
