@@ -604,7 +604,7 @@ insert into twax.settings values ('owner_code', upper(substr(replace(gen_random_
 update twax.settings set value = '' where key = 'email_domain'; -- Any email can sign up. People confirm it with a code.
 update twax.settings set value = '' where key = 'resend_key' and value like 'xkeysib-%'; -- Only Resend keys are used.
 delete from twax.settings where key = 'ai_daily';
-insert into twax.settings values ('setup_version', '23') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
+insert into twax.settings values ('setup_version', '24') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
 
 create table if not exists twax.users (
   id uuid primary key references auth.users on delete cascade,
@@ -921,6 +921,7 @@ insert into twax.passes (game, name, about, icon, price, pos) select g.id, v.nam
   ('light-finger/', 'Double XP', 'Twice the XP from every job, so you level up faster.', '⚡', 300, 2),
   ('twaxitivity/play/cars.html', '2x Car Points', 'Every hit gives 2 car points, so you unlock cars twice as fast.', '✌️', 400, 1),
   ('twaxitivity/play/cars.html', 'Dragon Wagon', 'A special car. Its power sends ten cars flying in every direction.', '🐉', 600, 2),
+  ('twaxitivity/play/duel.html', 'Trainer', 'Train with Coach Flint. He adapts to you and tells you how to get better while you fight.', '🧢', 300, 1),
   ('twaxitivity/play/legacy.html', '2x XP', 'Twice the XP from every fight and quest.', '⚡', 200, 1),
   ('twaxitivity/play/legacy.html', 'Weapon Skins', 'Lets you open skin crates for your swords and guns. Crates cost gold you find in the game.', '🎨', 200, 2),
   ('twaxitivity/play/legacy.html', '1.2x Money', '1.2 times the gold you find in the game. Every extra one multiplies it again.', '💰', 100, 3),
