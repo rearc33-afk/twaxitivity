@@ -11,6 +11,8 @@ const NEW = [ // file in play/, name, what it is about
   ['twaxillion', 'Twaxillion', 'Seven questions, 25 seconds each. Any right answer counts, but the rarer it is, the deeper you dive. A new dive every day, practice whenever you want, and lobbies with codes for up to 16 friends.'],
   ['legacy', 'Heros Legacy', 'A quiet island with big sunsets. Take quests, fight monsters in turns, clear six dungeons and work your way from a rusty sword to muskets. Or ride out, sit down and watch the sky. Around 4 hours, or 20 minutes if you are really good.']];
 const SITE = 'https://rearc33-afk.github.io/twaxitivity/play/', has = (l, k) => l.some((g) => (g.url || '').endsWith(`/play/${k}.html`));
+// Gamepasses of games the database doesn't know yet. Nobody can buy them until it does, but the owner already has them.
+export const PASSES = { legacy: [['2x XP', 'Twice the XP from every fight and quest.', '⚡', 200], ['Weapon Skins', 'Lets you open skin crates for your swords and guns. Crates cost gold you find in the game.', '🎨', 200], ['1.2x Money', '1.2 times the gold you find in the game. Every extra one multiplies it again.', '💰', 100, true], ['Starter Pack', 'A better sword, a better coat, 5 tonics and 3 bombs to begin with.', '🎒', 200]].map(([name, about, icon, price, stack]) => ({ name, about, icon, price, stack: !!stack, owned: true, times: 1 })) };
 export const missing = (app) => app.games.filter((g) => g.local);
 // gone: links of site games the owner took down, so they don't come back.
 export function withNew(games, gone = []) {

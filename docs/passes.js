@@ -1,6 +1,7 @@
 // Gamepasses: things players buy once in someone's game. The database moves the points: 80% to the creator, 10% shared by the admins and up, and 10% is gone.
 import { api, h, act, toast, box, shut, icon } from './lib.js';
 import { pts } from './shop.js';
+import { PASSES } from './games.js';
 export const KEEP = 0.8, same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
 const EMOJI = '⭐';
 // Asks before anything is paid. Games can only open this window, never press the button in it. Resolves with true when the pass was bought.
@@ -22,7 +23,7 @@ export function passEditor(list, save, copy) {
 }
 // On the page of a game: what is for sale, and for its creator what it earned.
 export function passList(app, g, copy) {
-  const el = h('section', { class: 'passes', hidden: true }); if (!app.passes || g.local) return el;
+  const el = h('section', { class: 'passes', hidden: true }); if (!app.passes) return el; if (g.local) { const l = PASSES[g.local]; if (!l) return el; const mine = app.maker(g) === app.me.id; el.hidden = false; el.replaceChildren(h('h2', {}, 'Gamepasses'), h('div', { class: 'passgrid' }, l.map((p) => h('div', { class: 'passcard' }, h('span', { class: 'picon' }, p.icon), h('div', { class: 'grow' }, h('b', {}, p.name), h('div', { class: 'dim' }, p.about)), h('b', { class: mine ? 'good' : '' }, mine ? 'Yours' : pts(p.price))))), h('p', { class: 'dim' }, mine ? 'You already have these, because the game is yours. Nobody else can buy them yet: open the Staff page, copy the setup, run it in Supabase and reload.' : 'These go on sale soon.')); return el; }
   const load = async () => {
     let r; try { r = await api('passes', { game: g.id }); } catch { return; } if (!r.list.length && !r.mine) return void (el.hidden = true); el.hidden = false; const live = g.url ? g.coded : true;
     el.replaceChildren(h('h2', {}, 'Gamepasses'), ...[r.list.length > 0 && h('div', { class: 'passgrid' }, r.list.map((p) => h('div', { class: 'passcard' }, h('span', { class: 'picon' }, p.icon || EMOJI), h('div', { class: 'grow' }, h('b', {}, p.name), h('div', { class: 'dim' }, p.about), p.stack && p.times > 0 && h('div', { class: 'good' }, `You have ${p.times}`), r.mine && h('div', { class: 'dim small' }, `${p.sold} sold`)), r.mine ? h('b', {}, pts(p.price)) : p.owned && (!p.stack || p.times >= 10) ? h('b', { class: 'good' }, p.stack ? 'You have 10' : 'Owned') : h('button', { class: 'btn go small', onclick: async () => { if (await buyBox(g, p)) { load(); app.refresh().catch(() => {}); } } }, pts(p.price))))),
