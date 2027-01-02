@@ -35,6 +35,8 @@ New games are also listed in `docs/games.js`, so they work as soon as the site i
 
 - `docs/make.js` writes the messages, reads the answers and publishes. There are two kinds of games: a 3D world (a map and a script, run by `docs/play/studio.js` with multiplayer built in) and one web page for anything else.
 - Both are saved with the game and run in the same sandbox as other player-made games.
+- **Import a game** (`docs/bring.js`) brings in a downloaded browser game: one page, a zip, files or a folder, up to about half a megabyte. Scripts and styles go into the page. Pictures and sounds are kept beside it, and the AI only sees their names. `localStorage` in such a game saves to the account.
+- Gamepasses that the code of a game doesn't know do nothing. The Create tab and the page of the game say so, and the message for the AI asks it to build them.
 - Drafts and updates are free. Publishing costs 500 points once. Change the price on the Staff page.
 
 **By link.** The Create tab also explains how to make a Node.js game with ChatGPT, put it on GitHub and run it on Render. Paste the Render link and the database checks it:

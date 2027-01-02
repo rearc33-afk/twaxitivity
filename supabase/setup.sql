@@ -116,6 +116,17 @@ alter table market.grants drop constraint if exists grants_amount_check; -- Belo
 -- Money is stored in cents, but everyone only ever has whole points (100 cents). What is left over waits here and is paid once it makes a whole point.
 alter table market.users add column if not exists change bigint not null default 0;
 alter table market.holdings add column if not exists carry bigint not null default 0;
+-- What an index fund owns: shares of every stock on the market. Its own pot is only cash that is waiting to be invested.
+create table if not exists market.parts (
+  fund_id bigint not null references market.companies(id),
+  company_id bigint not null references market.companies(id),
+  units bigint not null check (units >= 0),
+  invested bigint not null default 0 check (invested >= 0),
+  fresh bigint not null default 0 check (fresh >= 0),
+  carry bigint not null default 0,
+  primary key (fund_id, company_id)
+);
+create index if not exists parts_company on market.parts (company_id);
 
 
 -- ---------- small helpers ----------
@@ -182,8 +193,15 @@ end $$;
 /* One change to the market at a time, so two trades can't trip over each other. */
 create or replace function market.lock() returns void language sql set search_path = '' as
 $$ select pg_advisory_xact_lock(7245501) $$;
+-- Index funds move whenever a stock does, so their price is written down after every change.
+create or replace function market.fund_prices() returns void language plpgsql set search_path = '' as $$
+begin
+  insert into market.prices (company_id, at, price) select x.id, market.now_ms(), x.now from (select c.id, market.spot(c) as now,
+    (select p.price from market.prices p where p.company_id = c.id order by p.id desc limit 1) as last from market.companies c where c.kind = 'index' and c.status = 'open') x
+    where x.last is null or abs(x.now - x.last) > 0.005;
+end $$;
 create or replace function market.changed() returns void language sql set search_path = '' as
-$$ update market.version set n = n + 1 where n is not null $$;
+$$ select market.fund_prices(); update market.version set n = n + 1 where n is not null $$;
 
 -- ---------- price maths (docs/curve.js must match) ----------
 
@@ -203,28 +221,57 @@ create or replace function market.fullness(c market.companies) returns double pr
   select case when c.supply = 0 then 1 else c.pot / market.curve(c, c.supply / 10000::double precision) end
 $$;
 
-create or replace function market.spot(c market.companies) returns double precision language sql immutable set search_path = '' as $$
+-- What some shares of a stock would sell for right now, to the cent. Only used inside index funds.
+create or replace function market.part_worth(c market.companies, units bigint) returns double precision language sql immutable set search_path = '' as $$
+  select case when c.status <> 'open' or units <= 0 or c.supply <= 0 then 0 when units >= c.supply then c.pot
+    else c.pot * (1 - market.curve(c, (c.supply - units) / 10000::double precision) / market.curve(c, c.supply / 10000::double precision)) end
+$$;
+
+-- A share of an index fund is a bundle with a bit of every stock. flat: what all its stocks are worth at today's prices, plus cash that waits.
+-- bend: how much less it is when everything is sold at once, because selling lowers prices. So trading the fund is the same as trading the stocks.
+create or replace function market.fund_sum(f market.companies, out flat double precision, out bend double precision) language sql stable set search_path = '' as $$
+  select f.pot + coalesce(sum(x.full_ * (c.start_price + market.slope(c) * (c.supply / 10000::double precision)) * (p.units / 10000::double precision)), 0),
+    coalesce(sum(x.full_ * market.slope(c) * (p.units / 10000::double precision) ^ 2 / 2), 0)
+    from market.parts p join market.companies c on c.id = p.company_id cross join lateral (select case when c.status = 'open' and c.supply > 0 then market.fullness(c) else 0 end as full_) x where p.fund_id = f.id
+$$;
+
+-- How the whole stock market is doing: 1 is where it started, 2 is twice as much. Bigger stocks count for more.
+create or replace function market.level() returns double precision language sql stable set search_path = '' as $$
+  select coalesce(sum(market.fullness(c) * (c.start_price + market.slope(c) * (c.supply / 10000::double precision)) * c.supply) / nullif(sum(c.start_price::double precision * c.supply), 0), 1) from market.companies c where c.kind = 'stock' and c.status = 'open'
+$$;
+
+create or replace function market.spot(c market.companies) returns double precision language sql stable set search_path = '' as $$
   select case when c.status <> 'open' then 0
+    when c.kind = 'index' then case when c.supply > 0 then (market.fund_sum(c)).flat / c.supply * 10000 else c.start_price * market.level() end
     else market.fullness(c) * (c.start_price + market.slope(c) * (c.supply / 10000::double precision)) end
 $$;
 
-create or replace function market.units_for(c market.companies, amount bigint) returns bigint language plpgsql immutable set search_path = '' as $$
+create or replace function market.units_for(c market.companies, amount bigint) returns bigint language plpgsql stable set search_path = '' as $$
 declare
-  f double precision := market.fullness(c);
+  f double precision := case when c.kind = 'index' then 1 else market.fullness(c) end;
   s double precision := c.supply / 10000::double precision;
   m double precision := market.slope(c);
   target double precision;
   p double precision := c.start_price;
 begin
+  if c.kind = 'index' then
+    if c.supply = 0 then p := market.spot(c); return case when p > 0 then floor(amount / p * 10000) else 0 end; end if;
+    select flat, bend into p, m from market.fund_sum(c); if not p > 0 then return 0; end if;
+    return floor(c.supply * 2 * amount / (p + sqrt(p * p + 4 * m * amount)));
+  end if;
   if not f > 0 then return 0; end if;
   target := market.curve(c, s) + amount / f;
   return greatest(0, floor(((-p + sqrt(p * p + 2 * m * target)) / m - s) * 10000));
 end $$;
 
-create or replace function market.cash_for(c market.companies, units bigint) returns bigint language plpgsql immutable set search_path = '' as $$
-declare whole double precision; rest double precision;
+create or replace function market.cash_for(c market.companies, units bigint) returns bigint language plpgsql stable set search_path = '' as $$
+declare whole double precision; rest double precision; part double precision;
 begin
   if c.status <> 'open' or units <= 0 or c.supply <= 0 then return 0; end if;
+  if c.kind = 'index' then
+    select flat, bend into whole, rest from market.fund_sum(c); part := least(units, c.supply) / c.supply::double precision;
+    return floor((whole * part - rest * part * part + 1) / 100) * 100; -- a cent of rounding is forgiven
+  end if;
   if units >= c.supply then return c.pot / 100 * 100; end if;
   whole := market.curve(c, c.supply / 10000::double precision);
   rest := market.curve(c, (c.supply - units) / 10000::double precision);
@@ -261,8 +308,71 @@ end $$;
 
 create or replace function market.record_price(company bigint) returns void language sql set search_path = '' as $$
   insert into market.prices (company_id, at, price)
-    select c.id, market.now_ms(), market.spot(c) from market.companies c where c.id = company
+    select c.id, market.now_ms(), market.spot(c) from market.companies c where c.id = company and c.kind <> 'index'
 $$;
+
+-- ---------- index funds ----------
+
+/* Someone bought `got` shares of a fund for `amount`: buys the same bundle of stocks for them as everyone else has. */
+create or replace function market.fund_add(f market.companies, got bigint, amount bigint) returns void language plpgsql set search_path = '' as $$
+declare x record; part double precision := got / f.supply::double precision;
+begin
+  for x in
+    with n as (select p.company_id as id, floor(p.units * part)::bigint as more, c as co from market.parts p join market.companies c on c.id = p.company_id where p.fund_id = f.id and c.status = 'open' and c.supply > 0 and c.pot > 0),
+    cost as (select id, more, market.fullness(co) * (market.curve(co, ((co).supply + more) / 10000::double precision) - market.curve(co, (co).supply / 10000::double precision)) / 100 as points from n union all select null, 0, f.pot * part / 100),
+    fair as (select id, more, points * (amount / 100) / nullif(sum(points) over (), 0) as points from cost),
+    cut as (select id, more, floor(points) as whole, row_number() over (order by points - floor(points) desc, id) as place, amount / 100 - sum(floor(points)) over () as spare from fair)
+    select id, more, (whole + case when place <= spare then 1 else 0 end)::bigint * 100 as pay from cut where id is not null order by id
+  loop
+    update market.companies set supply = supply + x.more, pot = pot + x.pay where id = x.id; update market.companies set pot = pot - x.pay where id = f.id;
+    update market.parts set units = units + x.more, invested = invested + x.pay, fresh = fresh + x.pay where fund_id = f.id and company_id = x.id; perform market.record_price(x.id);
+  end loop;
+end $$;
+
+/* Puts a fund's waiting cash into the stocks: its first money, and payouts. Every stock gets a share by how much money is in it, so the fund looks like the whole market. */
+create or replace function market.fund_invest(fund bigint) returns void language plpgsql set search_path = '' as $$
+declare f market.companies; s record; c market.companies; got bigint; total double precision; cash bigint;
+begin
+  select * into f from market.companies where id = fund and kind = 'index' and status = 'open'; if f.id is null or f.pot < 100 then return; end if;
+  cash := f.pot / 100 * 100; total := f.pot + (select coalesce(sum(market.part_worth(k, x.units)), 0) from market.parts x join market.companies k on k.id = x.company_id where x.fund_id = fund);
+  for s in
+    with w as (select k.id, k.pot + 10 * k.start_price as weight, market.part_worth(k, coalesce(p.units, 0)) as has from market.companies k left join market.parts p on p.fund_id = fund and p.company_id = k.id where k.kind = 'stock' and k.status = 'open' and (k.supply = 0 or k.pot > 0)),
+    need as (select id, weight, greatest(0, weight / sum(weight) over () * total - has) as gap from w),
+    part as (select id, weight, cash / 100 * gap / nullif(sum(gap) over (), 0) as points from need),
+    cut as (select id, floor(points) as whole, row_number() over (order by points - floor(points) desc, weight desc, id) as place, cash / 100 - sum(floor(points)) over () as spare from part where points is not null)
+    select id, (whole + case when place <= spare then 1 else 0 end)::bigint * 100 as amount from cut order by id
+  loop
+    continue when s.amount <= 0; select * into c from market.companies where id = s.id; got := market.units_for(c, s.amount); continue when got <= 0 or c.supply + got >= 100000000000000;
+    update market.companies set supply = supply + got, pot = pot + s.amount, next_payout = case when c.supply = 0 then market.now_ms() + market.every_ms(kind) else next_payout end where id = c.id;
+    update market.companies set pot = pot - s.amount where id = fund;
+    insert into market.parts as h values (fund, c.id, got, s.amount, case when c.supply = 0 then 0 else s.amount end, 0) on conflict (fund_id, company_id) do update
+      set units = h.units + excluded.units, invested = h.invested + excluded.invested, fresh = h.fresh + excluded.fresh;
+    perform market.record_price(c.id);
+  end loop;
+end $$;
+
+/* Sells the stocks behind some shares of a fund. Gives how much of `want` there is; the cash is in the fund's pot afterwards. */
+create or replace function market.fund_raise(f market.companies, n bigint, want bigint) returns bigint language plpgsql set search_path = '' as $$
+declare p market.parts; c market.companies; u bigint; r double precision; take bigint; kept bigint; x record; rest jsonb := '{}'; got bigint := 0; cash bigint;
+begin
+  cash := case when n >= f.supply then f.pot else div(f.pot::numeric * n, f.supply * 100::numeric) * 100 end;
+  for p in select * from market.parts where fund_id = f.id order by company_id loop
+    select * into c from market.companies where id = p.company_id; u := case when n >= f.supply then p.units else div(p.units::numeric * n, f.supply) end; continue when u <= 0;
+    r := market.part_worth(c, u); take := floor(r / 100) * 100; kept := div(p.invested::numeric * (p.units - u), p.units * 100::numeric) * 100;
+    if c.status = 'open' then
+      update market.companies set supply = supply - u, pot = pot - take, next_payout = case when c.supply = u then null else next_payout end where id = c.id; perform market.record_price(c.id);
+      if c.supply > u then rest := rest || jsonb_build_object(c.id::text, r - take); end if;
+    end if;
+    got := got + take;
+    if u = p.units then delete from market.parts where fund_id = f.id and company_id = c.id;
+    else update market.parts set units = units - u, invested = kept, fresh = greatest(0, p.fresh - (p.invested - kept)) where fund_id = f.id and company_id = c.id; end if;
+  end loop;
+  -- Every stock pays whole points. Together the missing cents make a few more points.
+  for x in select key::bigint as id from jsonb_each_text(rest) order by value::double precision desc loop
+    exit when cash + got >= want; update market.companies set pot = pot - 100 where id = x.id and pot >= 200; if found then got := got + 100; end if;
+  end loop;
+  update market.companies set pot = f.pot + got where id = f.id; return least(want, cash + got);
+end $$;
 
 create or replace function market.live_company(company bigint) returns market.companies language plpgsql stable set search_path = '' as $$
 declare c market.companies;
@@ -275,31 +385,30 @@ end $$;
 -- ---------- payouts ----------
 
 create or replace function market.pay_once(c market.companies) returns void language plpgsql set search_path = '' as $$
-declare total bigint; broke boolean; paid bigint; spare bigint := 0; h record; -- carry: the part of a payout that didn't make a whole point yet
+declare total bigint; broke boolean; paid bigint; spare bigint := 0; h record; got bigint; funds bigint[]; -- carry: the part of a payout that didn't make a whole point yet
 begin
-  select coalesce(sum(((invested - fresh) * 5 / 100 + carry) / 100 * 100), 0) into total from market.holdings where company_id = c.id;
+  select coalesce(sum(((invested - fresh) * 5 / 100 + carry) / 100 * 100), 0) into total from (select invested, fresh, carry from market.holdings where company_id = c.id union all select invested, fresh, carry from market.parts where company_id = c.id) o;
   broke := total > 0 and total >= c.pot;
   paid := least(total, c.pot / 100 * 100);
   if broke then
     -- The last of the cash is shared out fairly, then the company is finished.
     select paid / 100 - sum(div(paid / 100 * (((invested - fresh) * 5 / 100 + carry) / 100 * 100)::numeric, total)) into spare
-      from market.holdings where company_id = c.id;
+      from (select invested, fresh, carry from market.holdings where company_id = c.id union all select invested, fresh, carry from market.parts where company_id = c.id) o;
   end if;
   update market.companies set pot = pot - paid,
     status = case when broke then 'broke' else 'open' end,
     next_payout = case when broke then null else c.next_payout + market.every_ms(c.kind) end
     where id = c.id;
-  for h in select user_id, ((invested - fresh) * 5 / 100 + carry) / 100 * 100 as due from market.holdings
-      where company_id = c.id and (invested - fresh) * 5 / 100 + carry >= 100 order by invested desc, user_id loop
-    if broke then
-      perform market.move(h.user_id, (div(paid / 100 * h.due::numeric, total)::bigint + case when spare > 0 then 1 else 0 end) * 100, c.ticker || ' payout');
-      spare := spare - 1;
-    else
-      perform market.move(h.user_id, h.due, c.ticker || ' payout');
-    end if;
+  for h in select user_id, ((invested - fresh) * 5 / 100 + carry) / 100 * 100 as due, fund_id from (select user_id, invested, fresh, carry, null::bigint as fund_id from market.holdings where company_id = c.id
+      union all select null, invested, fresh, carry, fund_id from market.parts where company_id = c.id) o where (invested - fresh) * 5 / 100 + carry >= 100 order by invested desc, user_id, fund_id loop
+    got := h.due; if broke then got := (div(paid / 100 * h.due::numeric, total)::bigint + case when spare > 0 then 1 else 0 end) * 100; spare := spare - 1; end if;
+    if h.fund_id is null then perform market.move(h.user_id, got, c.ticker || ' payout');
+    else update market.companies set pot = pot + got where id = h.fund_id; funds := funds || h.fund_id; end if;
   end loop;
   update market.holdings set carry = ((invested - fresh) * 5 / 100 + carry) % 100, fresh = 0 where company_id = c.id;
+  update market.parts set carry = ((invested - fresh) * 5 / 100 + carry) % 100, fresh = 0 where company_id = c.id;
   if paid > 0 then perform market.record_price(c.id); end if;
+  perform market.fund_invest(x) from unnest(funds) x; -- an index fund buys more stocks with its payouts
 end $$;
 
 /* Pays anything due, including rounds from while nobody was visiting. Every request runs this first. */
@@ -324,6 +433,7 @@ begin
   c := market.live_company(market.whole(body, 'company'));
   perform market.need(c.status = 'open', c.ticker || ' is broke, so nobody can buy it.');
   perform market.need((select cash from market.users where id = who) >= amount, 'You don''t have enough cash.');
+  perform market.need(c.kind <> 'index' or market.spot(c) > 0, 'All the stocks in ' || c.ticker || ' are broke, so nobody can buy it right now.');
   got := market.units_for(c, amount);
   perform market.need(got >= 100, 'That is too little to buy 0.01 of a share.');
   perform market.need(c.supply + got < 100000000000000, 'This company has too many shares out already.');
@@ -335,6 +445,7 @@ begin
     on conflict (user_id, company_id) do update
     set units = h.units + excluded.units, invested = h.invested + excluded.invested, fresh = h.fresh + excluded.fresh;
   perform market.move(who, -amount, 'Bought ' || c.ticker);
+  if c.kind = 'index' then if c.supply = 0 then perform market.fund_invest(c.id); else perform market.fund_add(c, got, amount); end if; end if;
   perform market.record_price(c.id);
   return jsonb_build_object('units', got);
 end $$;
@@ -350,6 +461,7 @@ begin
   if h.units - n < 100 then n := h.units; end if; -- never leave less than 0.01 of a share behind
   got := market.cash_for(c, n);
   perform market.need(got > 0, 'Those shares are worth less than $1.');
+  if c.kind = 'index' then got := market.fund_raise(c, n, got); perform market.need(got > 0, 'Those shares are worth less than $1.'); end if;
   update market.companies set supply = supply - n, pot = pot - got,
     next_payout = case when c.supply = n then null else next_payout end where id = c.id;
   if n = h.units then
@@ -425,13 +537,14 @@ end $$;
 
 /* Takes a company off the market and shares its cash out by shares owned. */
 create or replace function market.close_company(body jsonb) returns void language plpgsql set search_path = '' as $$
-declare c market.companies := market.live_company(market.whole(body, 'id')); h record; spare bigint;
+declare c market.companies := market.live_company(market.whole(body, 'id')); h record; spare bigint; got bigint;
 begin
-  select c.pot / 100 - coalesce(sum(div((c.pot / 100)::numeric * units, c.supply)), 0) into spare from market.holdings where company_id = c.id;
+  if c.kind = 'index' and c.supply > 0 then perform market.fund_raise(c, c.supply, market.cash_for(c, c.supply)); select * into c from market.companies where id = c.id; end if;
+  select c.pot / 100 - coalesce(sum(div((c.pot / 100)::numeric * units, c.supply)), 0) into spare from (select units from market.holdings where company_id = c.id union all select units from market.parts where company_id = c.id) o;
   update market.companies set pot = case when c.supply > 0 then pot % 100 else pot end, supply = 0, status = 'closed', next_payout = null where id = c.id;
-  for h in delete from market.holdings where company_id = c.id returning user_id, units loop
-    perform market.move(h.user_id, (div((c.pot / 100)::numeric * h.units, c.supply)::bigint + case when spare > 0 then 1 else 0 end) * 100, c.ticker || ' closed');
-    spare := spare - 1;
+  for h in with a as (delete from market.holdings where company_id = c.id returning user_id, null::bigint as fund_id, units), b as (delete from market.parts where company_id = c.id returning null::bigint as user_id, fund_id, units) select * from a union all select * from b loop
+    got := (div((c.pot / 100)::numeric * h.units, c.supply)::bigint + case when spare > 0 then 1 else 0 end) * 100; spare := spare - 1;
+    if h.fund_id is null then perform market.move(h.user_id, got, c.ticker || ' closed'); else update market.companies set pot = pot + got where id = h.fund_id; perform market.fund_invest(h.fund_id); end if;
   end loop;
 end $$;
 
@@ -501,7 +614,8 @@ begin
     'me', jsonb_build_object('id', me.id, 'username', me.username, 'isAdmin', me.is_admin,
       'cash', (select cash from market.users where id = me.id)),
     'companies', (select coalesce(jsonb_agg(to_jsonb(c) || jsonb_build_object(
-        'price', market.spot(c),
+        'price', market.spot(c), 'value', case when c.kind = 'index' then (market.fund_sum(c)).flat end, 'bend', case when c.kind = 'index' then (market.fund_sum(c)).bend end,
+        'inside', case when c.kind = 'index' then (select coalesce(jsonb_agg(jsonb_build_object('ticker', k.ticker, 'name', k.name, 'units', p.units, 'worth', round(market.spot(k) * p.units / 10000)) order by market.spot(k) * p.units desc, k.id), '[]') from market.parts p join market.companies k on k.id = p.company_id where p.fund_id = c.id) end,
         'history', (select coalesce(jsonb_agg(jsonb_build_array(p.at, round(p.price::numeric, 2)) order by p.id), '[]')
           from (select * from market.prices where company_id = c.id order by id desc limit 80) p)
       ) order by c.id), '[]') from market.companies c where c.status <> 'closed'),
@@ -604,7 +718,7 @@ insert into twax.settings values ('owner_code', upper(substr(replace(gen_random_
 update twax.settings set value = '' where key = 'email_domain'; -- Any email can sign up. People confirm it with a code.
 update twax.settings set value = '' where key = 'resend_key' and value like 'xkeysib-%'; -- Only Resend keys are used.
 delete from twax.settings where key = 'ai_daily';
-insert into twax.settings values ('setup_version', '28') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
+insert into twax.settings values ('setup_version', '29') on conflict (key) do update set value = excluded.value; -- Raise it with NEED in docs/behind.js when this file changes, so the owner is told.
 
 create table if not exists twax.users (
   id uuid primary key references auth.users on delete cascade,
@@ -1509,4 +1623,6 @@ do $$ begin
   alter table market.users drop constraint if exists whole_points; alter table market.users add constraint whole_points check (cash % 100 = 0);
 end $$;
 
+-- Index funds used to have a price of their own. Money that is still waiting in them buys stocks now. Everyone keeps their shares.
+do $$ begin perform market.lock(); perform market.fund_invest(id) from market.companies where kind = 'index' and status = 'open'; perform market.changed(); end $$;
 select value as "Your owner code (keep it private)" from twax.settings where key = 'owner_code';

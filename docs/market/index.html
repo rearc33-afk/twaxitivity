@@ -45,7 +45,7 @@
         <summary>How it works</summary>
         <ul>
           <li><b>Prices</b> go up when people buy and down when people sell.</li>
-          <li><b>Bonds</b> pay 5% of what you invested every 3 hours. <b>Stocks</b> pay 5% every 4 hours. <b>Index funds</b> never pay out.</li>
+          <li><b>Bonds</b> pay 5% of what you invested every 3 hours. <b>Stocks</b> pay 5% every 4 hours. <b>Index funds</b> own a bit of every stock on the market, so they rise and fall with all of them together. Instead of paying out, they buy more stocks with their payouts.</li>
           <li>Payouts come from the company's own cash, which is the money people invested. Each payout lowers the share price.</li>
           <li>If a company runs out of cash it goes <b>broke</b>, and its shares are worth nothing.</li>
           <li>New money you put in has to sit through one full round before it starts earning.</li>
@@ -99,7 +99,7 @@
       <form id="add" class="panel grid">
         <label>Name <input name="name" minlength="2" maxlength="40" required></label>
         <label>Ticker <input name="ticker" maxlength="5" pattern="[A-Za-z]{1,5}" title="1 to 5 letters" placeholder="ABCD" autocomplete="off" required></label>
-        <label>Type <select name="kind"><option value="stock">Stock (5% / 4 hours)</option><option value="bond">Bond (5% / 3 hours)</option><option value="index">Index (no payouts)</option></select></label>
+        <label>Type <select name="kind"><option value="stock">Stock (5% / 4 hours)</option><option value="bond">Bond (5% / 3 hours)</option><option value="index">Index fund (owns every stock)</option></select></label>
         <label>Starting price ($) <input name="startPrice" inputmode="numeric" value="10" autocomplete="off" required></label>
         <label><span>Founder <span class="dim">(optional)</span></span> <input name="founder" maxlength="40"></label>
         <label class="wide"><span>Description <span class="dim">(optional)</span></span> <textarea name="about" rows="2" maxlength="300"></textarea></label>

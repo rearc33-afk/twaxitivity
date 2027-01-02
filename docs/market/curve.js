@@ -21,14 +21,19 @@ const curve = (c, s) => c.start_price * s + (slope(c) * s * s) / 2;
 
 const fullness = (c) => (c.supply === 0 ? 1 : c.pot / curve(c, c.supply / UNIT));
 
+// An index fund owns shares of every stock, and is worth what those are worth (value). Selling lowers prices, so all of it together brings a bit less (bend). Databases from before that don't send a value.
+const fund = (c) => c.kind === 'index' && c.value != null;
+
 /** Current price of one share, in cents (may be fractional). */
 export function spot(c) {
   if (c.status !== 'open') return 0;
+  if (fund(c)) return c.price;
   return fullness(c) * (c.start_price + slope(c) * (c.supply / UNIT));
 }
 
 /** Units you get for spending `cents`. */
 export function unitsFor(c, cents) {
+  if (fund(c)) return !(c.price > 0) ? 0 : c.supply === 0 ? Math.floor((cents / c.price) * UNIT) : Math.floor((c.supply * 2 * cents) / (c.value + Math.sqrt(c.value ** 2 + 4 * c.bend * cents)));
   const f = fullness(c);
   if (!(f > 0)) return 0;
   const s = c.supply / UNIT;
@@ -41,6 +46,7 @@ export function unitsFor(c, cents) {
 /** Cents you get for selling `units`. */
 export function cashFor(c, units) {
   if (c.status !== 'open' || units <= 0 || c.supply <= 0) return 0;
+  if (fund(c)) { const part = Math.min(1, units / c.supply); return Math.floor((c.value * part - c.bend * part * part + 1) / 100) * 100; }
   if (units >= c.supply) return Math.floor(c.pot / 100) * 100;
   const all = curve(c, c.supply / UNIT);
   const rest = curve(c, (c.supply - units) / UNIT);

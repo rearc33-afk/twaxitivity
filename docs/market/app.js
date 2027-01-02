@@ -201,7 +201,7 @@ const holdingOf = (id) => state.holdings.find((x) => x.company_id === id);
 
 function countdown(c) {
   if (c.status === 'broke') return 'Out of cash';
-  if (!KINDS[c.kind].every) return 'No payouts';
+  if (!KINDS[c.kind].every) return c.value != null ? 'Follows all the stocks' : 'No payouts';
   if (!c.next_payout) return 'Payouts start with the first investor';
   return h('span', { 'data-due': c.next_payout }, dueText(c.next_payout));
 }
@@ -278,10 +278,10 @@ function renderAdmin() {
 
   draw('#admin-companies', state.companies.map(({ history, ...c }) => c), () => state.companies.length
     ? table([['Company'], ['Type'], ['Price', true], ['Cash in company', true], ['']], state.companies.map((c) => [
-      `${c.ticker} · ${c.name}`, KINDS[c.kind].label, c.status === 'broke' ? 'Broke' : priceOf(c.price), money(c.pot),
+      `${c.ticker} · ${c.name}`, KINDS[c.kind].label, c.status === 'broke' ? 'Broke' : priceOf(c.price), money(c.value != null ? Math.floor(c.value / 100) * 100 : c.pot),
       h('div', { class: 'row' }, h('button', { onclick: () => openEdit(c) }, 'Edit'),
         h('button', { onclick: async () => {
-          if (await ask(`Close ${c.name}? It leaves the market, and its ${money(c.pot)} is split between its shareholders. You can't undo this.`, 'Close company')) act('admin/close', { id: c.id }, `${c.ticker} closed.`);
+          if (await ask(`Close ${c.name}? It leaves the market, and its ${money(c.value != null ? Math.floor(c.value / 100) * 100 : c.pot)} is split between its shareholders. You can't undo this.`, 'Close company')) act('admin/close', { id: c.id }, `${c.ticker} closed.`);
         } }, 'Close'))]))
     : none('No companies yet.'));
 
@@ -318,8 +318,9 @@ function renderTrade() {
   $('#t-title').textContent = `${c.ticker} · ${c.name}`;
   $('#t-about').textContent = [c.about, c.founder && `Founded by ${c.founder}.`].filter(Boolean).join(' ');
   draw('#t-chart', [c.id, c.history], () => chart(c));
-  draw('#t-facts', [c.id, c.price, c.pot, c.next_payout, c.status, mine], () => [
-    ['Price', priceOf(c.price)], ['Type', KINDS[c.kind].label], ['Cash in company', money(c.pot)], ['Payouts', countdown(c)],
+  draw('#t-facts', [c.id, c.price, c.pot, c.value, c.inside, c.next_payout, c.status, mine], () => [
+    ['Price', priceOf(c.price)], ['Type', KINDS[c.kind].label], c.value != null ? ['All its stocks are worth', money(Math.floor(c.value / 100) * 100)] : ['Cash in company', money(c.pot)], ['Payouts', c.value != null ? 'Buy more stocks for the fund' : countdown(c)],
+    c.inside?.length > 0 && ['Inside', c.inside.filter((x) => x.worth > 0).slice(0, 8).map((x) => `${x.ticker} ${Math.round((x.worth / c.value) * 100)}%`).join(', ') + (c.inside.length > 8 ? ' and more' : '')],
     ['You own', mine ? `${shares(mine.units)} shares` : 'Nothing yet'],
     mine && ['You invested', money(mine.invested)],
     mine && ['If you sold now', money(mine.worth)],
